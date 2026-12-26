@@ -50,3 +50,16 @@ test('follows a typed helper function around the client', () => {
 });
 test('sees fields added before a nested call and fields of error answers', () => assert.deepEqual(found.filter((f) => f.file.endsWith('nested.tsx')).map((f) => f.key), []));
 test('does not confuse a stream cancel with a cancel function of the app', () => { const c = g.calls.find((x) => x.fn === 'cancel'); assert.deepEqual(c.usedBy.map((u) => u.fn), ['build']); });
+test('lists ignored params, unread response fields and uncalled endpoints', async () => {
+  const { unused } = await import('../src/unused.js'); const u = unused(g, g.envelope);
+  assert.ok(u.ignored.some((x) => x.field === 'note')); assert.ok(u.uncalled.every((x) => x.endpoint.includes('/api/'))); assert.ok(u.uncalled.some((x) => x.endpoint === 'POST /api/v1/books/list'));
+  assert.ok(!u.unread.some((x) => x.fields.includes('payload') || x.fields.includes('status')));
+});
+test('calls a response field unread only when its neighbours are read', async () => {
+  const { unused } = await import('../src/unused.js');
+  const shape = { k: 'obj', f: { id: { s: { k: 'val' } }, title: { s: { k: 'val' } }, author: { s: { k: 'obj', f: { name: { s: { k: 'val' } } } } } } };
+  const run = (...reads) => unused({ calls: [], routes: [{ method: 'GET', path: '/api/book', response: shape, calls: reads.map((l) => ({ reads: l.map((p) => ({ path: p.split('.') })) })) }] }).unread.flatMap((x) => x.fields);
+  assert.deepEqual(run(['id']), ['title']); // the author object was never opened, so it is not mentioned
+  assert.deepEqual(run(['id', 'author']), ['title']); assert.deepEqual(run(['id'], []), []); // one caller passes everything on
+  assert.deepEqual(run(['id', 'title']), []);
+});
