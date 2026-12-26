@@ -9,6 +9,7 @@ const HELP = `api-call-map: see which screen calls which API, and find where the
   api-call-map impact <Resource|"METHOD /path"> <field> [dirs]   what breaks if a response field goes
   api-call-map page <name> [dirs]           API calls of one screen, in order
   api-call-map map [dirs]                   write a visual map to api-call-map.html
+  api-call-map unused [dirs]                fields the API ignores, response fields nobody reads, endpoints nobody calls
   api-call-map stats [dirs]                 what was found and what could not be read
 
   --json    machine-readable output
@@ -16,8 +17,8 @@ const HELP = `api-call-map: see which screen calls which API, and find where the
   For map: --app=<name> one app only, --all include unused endpoints, --out=<file>, --title=<text>
 Settings (optional) go in api-call-map.json: {"roots": ["api","mobile"], "hosts": ["api.example.com"], "ignore": ["GET /health"]}`;
 const argv = process.argv.slice(2); const flags = new Set(argv.filter((a) => a.startsWith('--'))); const [cmd, ...rest] = argv.filter((a) => !a.startsWith('--'));
-if (!cmd || flags.has('--help') || !['check', 'who', 'impact', 'stats', 'map', 'page'].includes(cmd)) { console.log(HELP); process.exit(cmd ? 2 : 0); }
-const take = { check: 0, stats: 0, map: 0, page: 1, who: 2, impact: 2 }[cmd]; if (rest.length < take) { console.log(HELP); process.exit(2); }
+if (!cmd || flags.has('--help') || !['check', 'who', 'impact', 'stats', 'map', 'page', 'unused'].includes(cmd)) { console.log(HELP); process.exit(cmd ? 2 : 0); }
+const take = { check: 0, stats: 0, map: 0, unused: 0, page: 1, who: 2, impact: 2 }[cmd]; if (rest.length < take) { console.log(HELP); process.exit(2); }
 const q = rest.slice(0, take); const base = process.cwd(); let file = {}; try { file = JSON.parse(fs.readFileSync('api-call-map.json', 'utf8')); } catch (e) { if (e.code !== 'ENOENT') { console.error(`api-call-map.json: ${e.message}`); process.exit(2); } }
 const roots = (rest.slice(take).length ? rest.slice(take) : file.roots ?? ['.']).map((r) => path.resolve(r)); for (const r of roots) if (!fs.existsSync(r)) { console.error(`Not found: ${r}`); process.exit(2); }
 const g = await scan({ ...file, base, roots }); const rel = (f, l) => (f ? path.relative(base, f) + (l ? ':' + l : '') : ''); const J = flags.has('--json');
@@ -27,6 +28,16 @@ if (cmd === 'map') {
   const { mapData, mapHtml } = await import('../src/map.js'); const opt = (n) => argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3); const app = opt('app'); const d = mapData(g, { app, all: flags.has('--all'), title: opt('title') });
   if (!d.apps.length) { console.error(app ? `No app named "${app}". Found: ${g.apps.filter((a) => a.calls !== undefined).map((a) => a.name).join(', ')}` : 'No app that calls an API was found.'); process.exit(2); }
   const out = path.resolve(opt('out') ?? 'api-call-map.html'); fs.writeFileSync(out, mapHtml(d)); console.log(`Wrote ${rel(out)}: ${d.eps.length} endpoints in ${d.apps.map((a) => a.name).join(', ')}. Open it in a browser.`);
+} else if (cmd === 'unused') {
+  const { unused } = await import('../src/unused.js'); const u = unused(g, g.envelope); const at = (x) => ({ ...x, file: rel(x.file) });
+  if (J) console.log(JSON.stringify({ ignored: u.ignored.map(at), unread: u.unread.map(at), uncalled: u.uncalled.map(at) }, null, 1));
+  else {
+    const list = (t, l, f) => { console.log(`${t}: ${l.length}`); for (const x of l) console.log('  ' + f(x)); console.log(''); };
+    list('Sent, but the API does not read them', u.ignored, (x) => `${x.field}  ${rel(x.file, x.line)}  (${x.endpoints.slice(0, 2).join(', ')})`);
+    list('Endpoints with response fields that no app seems to read', u.unread, (x) => `${x.endpoint}: ${x.fields.join(', ')}`);
+    list('Endpoints that no scanned app calls', u.uncalled, (x) => `${x.endpoint}  ${rel(x.file, x.line)}`);
+    console.log('Check before removing anything: other apps, webhooks and code that could not be read may still use it.');
+  }
 } else if (cmd === 'page') {
   const { mapData } = await import('../src/map.js'); const d = mapData(g); const w = q[0].toLowerCase(); const bn = (f) => f.split('/').pop().replace(/\.\w+$/, '').toLowerCase(); let ps = d.pages.filter((p) => bn(p.f) === w || p.f.toLowerCase() === w); if (!ps.length) ps = d.pages.filter((p) => p.f.toLowerCase().includes(w));
   if (!ps.length) { console.log(`No screen matching "${q[0]}" calls the API.`); process.exitCode = 1; } else if (ps.length > 5) console.log(`${ps.length} screens match. Be more specific:\n` + ps.map((p) => '  ' + p.f).join('\n'));

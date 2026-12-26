@@ -1,7 +1,7 @@
 {
   "name": "api-call-map",
-  "version": "0.1.0",
-  "description": "See which screen calls which API, and catch mismatches between Laravel and your Flutter, Next.js, React or Vue apps",
+  "version": "0.2.0",
+  "description": "Visual map of API calls: which page or screen calls which endpoint, in what order and with which params. Finds missing, misnamed and unused API fields in Laravel projects with Flutter, Next.js, React or Vue apps.",
   "scripts": {
     "test": "node --test test/api-call-map.test.js"
   },
@@ -17,25 +17,44 @@
     "bin",
     "src",
     "skill",
-    "README.md"
+    "README.md",
+    "AGENTS.md"
   ],
   "engines": {
     "node": ">=20"
   },
   "keywords": [
+    "api-map",
+    "api-call-map",
+    "api-visualization",
+    "api-calls",
+    "unused-api",
+    "unused-params",
+    "api-contract",
+    "api-mismatch",
+    "endpoint",
     "laravel",
     "flutter",
     "dart",
     "nextjs",
     "react",
     "vue",
-    "api",
-    "api-contract",
     "static-analysis",
     "cli",
-    "visualization",
-    "claude-code"
+    "ai-agent",
+    "agent-skills",
+    "claude-code",
+    "cursor",
+    "codex"
   ],
   "license": "MIT",
-  "author": "Aksath"
+  "author": "Aksath",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/akshath229/api-call-map.git"
+  },
+  "homepage": "https://github.com/akshath229/api-call-map#readme",
+  "bugs": {
+    "url": "https://github.com/akshath229/api-call-map/issues"
+  }
 }

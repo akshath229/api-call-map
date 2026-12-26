@@ -4,7 +4,7 @@ import path from './path.js';
 import { fileURLToPath } from 'url';
 import { check, lookup } from './core.js';
 
-function flat(s, pre = [], out = [], d = 0) {
+export function flat(s, pre = [], out = [], d = 0) {
   if (!s || d > 4) return out;
   if (s.k === 'list') return flat(s.i, [...pre, '[]'], out, d);
   if (s.k !== 'obj') return out;
@@ -12,7 +12,7 @@ function flat(s, pre = [], out = [], d = 0) {
   return out;
 }
 const rank = (e) => (e.issues.some((i) => i.level === 'error' || i.lv === 'error') ? 0 : e.issues.length ? 1 : 2);
-const label = (p) => p.reduce((a, k) => (k === '[]' ? (a ? a + '[]' : '') : a ? `${a}.${k}` : k), '');
+export const label = (p) => p.reduce((a, k) => (k === '[]' ? (a ? a + '[]' : '') : a ? `${a}.${k}` : k), '');
 export function mapData(g, opts = {}) {
   const rel = (f) => (f ? path.relative(g.base, f) : ''); const apps = g.apps.filter((a) => a.calls !== undefined && (!opts.app || a.name === opts.app || a.name.split('/').pop() === opts.app)).map((a) => ({ name: a.name, kind: a.kind }));
   const ok = new Set(apps.map((a) => a.name)); const issues = check(g); const eps = []; const by = new Map();

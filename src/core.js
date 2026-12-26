@@ -22,7 +22,7 @@ export async function scan(cfg) {
     }
   }
   for (const c of calls) match(c, routes);
-  return { base: cfg.base, routes, calls, unresolved, apps };
+  return { base: cfg.base, envelope: cfg.envelope ?? [], routes, calls, unresolved, apps };
 }
 // Keys that wrap every answer, such as status and data.
 function envelope(routes) { const n = {}; let t = 0; for (const r of routes) { const s = r.response; if (s.k !== 'obj') continue; t++; for (const k in s.f) n[k] = (n[k] ?? 0) + 1; } return Object.keys(n).filter((k) => n[k] >= 3 && n[k] > t * 0.15); }
@@ -79,7 +79,8 @@ function match(c, routes) {
   for (const r of routes) { const s = score(c.segs, (r.segs ??= segs(r.path))); if (s < 0) continue; const ok = c.method === '?' || r.method === c.method; if (!ok) { other.add(r.method); continue; } if (s > best) { best = s; hits = [r]; } else if (s === best) hits.push(r); }
   if (hits.length) {
     const h = hits[0]; const same = hits.every((x) => x.path === h.path || x.handler === h.handler); const guess = c.segs.some((x, i) => x === '{}') && !same;
-    if (guess) { c.status = 'ambiguous'; c.options = hits.slice(0, 5).map((x) => `${x.method} ${x.path}`); return; }
+    if (guess) { c.status = 'ambiguous'; c.may = hits; c.options = hits.slice(0, 5).map((x) => `${x.method} ${x.path}`); return; }
+    if (c.method === '?') c.may = hits;
     c.status = 'linked'; c.route = h; (h.calls ??= []).push(c); return;
   }
   if (c.host) { c.status = 'external'; return; }
