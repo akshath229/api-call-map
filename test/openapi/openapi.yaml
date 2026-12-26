@@ -1,0 +1,40 @@
+openapi: 3.1.0
+info: { title: Book shop, version: "1" }
+servers: [{ url: "https://shop.example.com/api/v2" }]
+paths:
+  /books:
+    parameters:
+      - { name: lang, in: query, schema: { type: string } }
+    get:
+      tags: [books]
+      operationId: listBooks
+      parameters: [{ $ref: "#/components/parameters/Page" }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "schemas/book.yaml#/Book" } }, total: { type: integer } } } } } }
+        "422": { description: bad, content: { application/json: { schema: { type: object, properties: { reasons: { type: array, items: { type: string } } } } } } }
+    post:
+      tags: [books]
+      operationId: addBook
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/NewBook" } } } }
+      responses: { "201": { description: made, content: { application/json: { schema: { $ref: "schemas/book.yaml#/Book" } } } } }
+  /books/{bookId}:
+    get:
+      tags: [books]
+      operationId: getBook
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: "schemas/book.yaml#/Book" } } } } }
+    delete:
+      tags: [books]
+      operationId: removeBook
+      responses: { "204": { description: gone } }
+  /shelves/{shelfId}/books:
+    get: { tags: [shelves], responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "schemas/book.yaml#/Book" } } } } } } }
+  /shelves/{shelfId}/notes:
+    get: { tags: [shelves], responses: { "200": { description: not described } } }
+components:
+  parameters:
+    Page: { name: page, in: query, schema: { type: integer, default: 1 } }
+  schemas:
+    NewBook:
+      type: object
+      required: [id, name, price]
+      properties: { id: { type: integer, readOnly: true }, name: { type: string }, price: { type: number }, note: { type: [string, "null"] } }

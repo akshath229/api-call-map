@@ -1,0 +1,1 @@
+{ "name": "web", "dependencies": { "react": "19", "swr": "2", "axios": "1", "express": "5" } }

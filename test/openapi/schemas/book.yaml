@@ -1,0 +1,10 @@
+Book:
+  allOf:
+    - $ref: "#/Base"
+    - type: object
+      properties:
+        name: { type: string }
+        author: { oneOf: [{ $ref: "#/Person" }, { type: "null" }] }
+        sequel: { $ref: "#/Book" }
+Base: { type: object, properties: { id: { type: integer } } }
+Person: { type: object, properties: { name: { type: string }, books: { type: array, items: { $ref: "#/Book" } } } }

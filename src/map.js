@@ -32,7 +32,7 @@ export function mapData(g, opts = {}) {
   const pages = sequences(g, ok, rel, (c) => { const r = c.route; return eps[by.get(r ? `${r.method} ${r.path}` : `${c.method} ${c.url}`)]; });
   eps.sort((a, b) => rank(a) - rank(b)); // problems first
   eps.forEach((e, i) => { e.id = i; }); for (const p of pages) for (const x of p.g) for (const y of x.items) { y.e = y.ep.id; delete y.ep; } eps.forEach((e) => delete e.id);
-  return { apps, eps, pages, unread: g.unresolved.length, when: new Date().toISOString().slice(0, 10), title: opts.title ?? path.basename(g.base) };
+  return { apps, eps, pages, file: g.routes.some((r) => r.spec) && !g.apps.some((a) => a.kind === 'Laravel') || undefined, unread: g.unresolved.length, when: new Date().toISOString().slice(0, 10), title: opts.title ?? path.basename(g.base) };
 }
 // The order in which each screen's code calls the API, grouped by what sets the calls off.
 export function sequences(g, ok, rel, epOf) {

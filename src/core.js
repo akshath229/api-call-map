@@ -3,29 +3,43 @@ import fs from 'fs';
 import path from './path.js';
 import { initParsers, segs } from './ts.js';
 import { Laravel } from './laravel.js';
+import { OpenApi } from './openapi.js';
 import { DartClient } from './dart.js';
 import { JsClient } from './js.js';
 
 const PREFIX = /^(api|v\d+)$/i;
 const PACKAGE = /^\/(sanctum|oauth|broadcasting|livewire|telescope|horizon|_ignition|storage)\//; // routes that come from packages
+const WRAPS = /^(data|status|success|ok|code|message|errors?|meta|results?|items|payload|response|content|pagination)$/i; // in a file, common names such as id are fields and not wrappers
 const isParam = (s) => /^\{.*\}$/.test(s);
 export async function scan(cfg) {
   await initParsers();
   const routes = [], calls = [], unresolved = [], apps = [];
-  const dirs = cfg.roots.flatMap((r) => findApps(r)); dirs.sort((a, b) => Laravel.detect(b) - Laravel.detect(a)); // the API first: clients are read with its response envelope in mind
+  const isFile = (r) => fs.statSync(r).isFile(); const given = cfg.roots.filter(isFile); const folders = cfg.roots.filter((r) => !isFile(r)); cfg = { ...cfg, hosts: [...(cfg.hosts ?? [])] };
+  const dirs = folders.flatMap((r) => findApps(r)); dirs.sort((a, b) => Laravel.detect(b) - Laravel.detect(a)); // the API first: clients are read with its response envelope in mind
+  let specs = false;
+  // The Laravel code itself is a better source than a file about it, so a file is only looked for when there is no such code.
+  const readSpecs = () => {
+    if (specs) return; specs = true; const auto = given.length || routes.length ? [] : [...new Set(folders.flatMap((r) => OpenApi.findIn(r)))]; const flatPath = (r) => `${r.method} ${r.path.replace(/\{[^}]*\}/g, '{}')}`; const have = new Set(routes.map(flatPath));
+    for (const f of [...given, ...auto]) {
+      const a = new OpenApi(f); let all; try { all = a.scan(); } catch (e) { if (given.includes(f)) throw new Error(`${path.relative(cfg.base, f)}: ${e.message}`); unresolved.push({ file: f, line: 1, why: `API file could not be read: ${e.message.split('\n')[0]}` }); continue; }
+      const r = all.filter((x) => !have.has(flatPath(x))); const name = path.relative(cfg.base, f) || path.basename(f); for (const x of r) { x.app = name; have.add(flatPath(x)); } routes.push(...r); cfg.hosts.push(...a.hosts); unresolved.push(...a.unresolved); apps.push({ name, kind: 'OpenAPI', routes: r.length });
+    }
+    cfg.envelope = envelope(routes);
+  };
   {
     for (const d of dirs) {
+      if (!Laravel.detect(d)) readSpecs();
       const name = path.relative(cfg.base, d) || path.basename(d);
       if (Laravel.detect(d)) { const l = new Laravel(d); const r = l.scan(); for (const x of r) x.app = name; for (const x of r) if (x.request) x.request.shared = l.shared; for (const x of r) x.failKeys = l.failKeys; routes.push(...r); cfg.envelope = envelope(routes); unresolved.push(...l.unresolved); apps.push({ name, kind: 'Laravel', routes: r.length }); }
       if (DartClient.detect(d)) { const c = new DartClient(d, name, cfg); c.scan(); link(c, calls, unresolved); apps.push({ name, kind: 'Flutter/Dart', calls: c.calls.length }); }
-      if (JsClient.detect(d)) { const c = new JsClient(d, name, cfg); c.scan(); if (c.calls.length || c.unresolved.length) { link(c, calls, unresolved); apps.push({ name, kind: 'TypeScript/JavaScript', calls: c.calls.length }); } }
+      if (JsClient.detect(d)) { const c = new JsClient(d, name, { ...cfg, nested: dirs.filter((x) => JsClient.detect(x)) }); c.scan(); if (c.calls.length || c.unresolved.length) { link(c, calls, unresolved); apps.push({ name, kind: 'TypeScript/JavaScript', calls: c.calls.length }); } }
     }
   }
-  for (const c of calls) match(c, routes);
+  readSpecs(); for (const c of calls) match(c, routes);
   return { base: cfg.base, envelope: cfg.envelope ?? [], routes, calls, unresolved, apps };
 }
 // Keys that wrap every answer, such as status and data.
-function envelope(routes) { const n = {}; let t = 0; for (const r of routes) { const s = r.response; if (s.k !== 'obj') continue; t++; for (const k in s.f) n[k] = (n[k] ?? 0) + 1; } return Object.keys(n).filter((k) => n[k] >= 3 && n[k] > t * 0.15); }
+function envelope(routes) { const n = {}; let t = 0; for (const r of routes) { const s = r.response; if (s.k !== 'obj') continue; t++; for (const k in s.f) n[k] = (n[k] ?? 0) + 1; } const file = routes.some((r) => r.spec); return Object.keys(n).filter((k) => n[k] >= 3 && n[k] > t * 0.15 && (!file || WRAPS.test(k))); }
 function link(c, calls, unresolved) { for (const x of c.calls) { delete x.seen; if (c.isOwn?.(x)) x.own = true; x.usedBy = callers(x.info, 0, new Set()); x.pages = pages(c, x); x.runs = runs(c, x); } for (const x of c.calls) { for (const u of x.usedBy) delete u.info; delete x.info; } for (const x of c.calls) delete x.site; calls.push(...c.calls); unresolved.push(...c.unresolved); }
 function callers(info, d, seen) { if (!info || d > 6 || seen.has(info)) return []; seen.add(info); const out = []; for (const x of info.callers?.values() ?? []) { out.push({ ...x, depth: d }); out.push(...callers(x.info, d + 1, seen)); } return out; }
 // Every way a screen's code reaches a call, with what sets it off and the lines passed on the way.
@@ -76,7 +90,7 @@ function match(c, routes) {
   // Laravel accepts a POST that names another method, which file uploads rely on.
   const sp = c.spoof ?? c.send?.f?._method?.lit?.toUpperCase(); if (c.method === 'POST' && sp) c.method = sp; else if (c.method === 'POST' && c.send?.f?._method) c.method = '?';
   let best = -1, hits = [], other = new Set();
-  for (const r of routes) { const s = score(c.segs, (r.segs ??= segs(r.path))); if (s < 0) continue; const ok = c.method === '?' || r.method === c.method; if (!ok) { other.add(r.method); continue; } if (s > best) { best = s; hits = [r]; } else if (s === best) hits.push(r); }
+  for (const r of routes) { const s = Math.max(score(c.segs, (r.segs ??= segs(r.path))), r.alt ? score(c.segs, r.alt) : -1); if (s < 0) continue; const ok = c.method === '?' || r.method === c.method; if (!ok) { if (!c.segs.some((x, i) => /^[a-z_-]+$/i.test(x) && c.segs.length === r.segs.length && isParam(r.segs[i]))) other.add(r.method); continue; } if (s > best) { best = s; hits = [r]; } else if (s === best) hits.push(r); }
   if (hits.length) {
     const h = hits[0]; const same = hits.every((x) => x.path === h.path || x.handler === h.handler); const guess = c.segs.some((x, i) => x === '{}') && !same;
     if (guess) { c.status = 'ambiguous'; c.may = hits; c.options = hits.slice(0, 5).map((x) => `${x.method} ${x.path}`); return; }
@@ -84,11 +98,14 @@ function match(c, routes) {
     c.status = 'linked'; c.route = h; (h.calls ??= []).push(c); return;
   }
   if (c.host) { c.status = 'external'; return; }
+  // The start of this URL was held in a variable. When it is the end of longer routes, that variable holds the rest and not only a host.
+  if (c.cut) { const n = c.segs.length; const ends = routes.filter((r) => r.segs.length > n + 1 && c.segs.every((s, i) => { const x = r.segs[r.segs.length - n + i]; return isParam(x) ? s.includes('{}') : x === s; })); if (ends.length) { c.status = 'ambiguous'; c.may = ends; c.options = ends.slice(0, 5).map((x) => `${x.method} ${x.path}`); return; } }
   if (PACKAGE.test(c.url)) { c.status = 'package'; return; }
   c.status = other.size ? 'wrong-method' : 'no-route'; c.other = [...other];
 }
 
 // ---- checks ----------------------------------------------------------
+const dots = (p, n) => p.slice(0, n + 1).join('.').replace(/\.?\[\]\.?/g, '[].').replace(/^\[\]\./, '');
 const norm = (s) => s.toLowerCase().replace(/[_-]/g, '');
 function near(k, list) {
   const a = norm(k); let best = null, bs = 0;
@@ -114,14 +131,14 @@ function compareType(t, s, p, out, d = 0) {
   for (const k in t.f) { if (t.f[k].opt) continue; if (!s.f[k]) out.push({ key: k, path: [...p, k], type: t.src, file: t.f[k].file ?? t.srcFile, line: t.f[k].line, have: Object.keys(s.f), src: s.src }); else compareType(t.f[k].s, s.f[k].s, [...p, k], out, d + 1); }
 }
 export function check(g) {
-  const out = new Map(); const add = (f) => { const k = f.rule + f.file + f.line + f.key; const o = out.get(k); if (o) { if (!o.endpoints.includes(f.endpoint)) o.endpoints.push(f.endpoint); } else out.set(k, { ...f, endpoints: [f.endpoint] }); };
+  const out = new Map(); const add = (f) => { const k = f.group ?? f.rule + f.file + f.line + f.key; const o = out.get(k); if (o) { if (!o.endpoints.includes(f.endpoint)) o.endpoints.push(f.endpoint); if (f.group && !(o.also ??= []).some((x) => x.file === f.file && x.line === f.line) && (f.file !== o.file || f.line !== o.line)) o.also.push({ file: f.file, line: f.line }); } else out.set(k, { ...f, endpoints: [f.endpoint] }); };
   // An app that shares no route with this backend most likely talks to another one.
   const linked = {}; for (const c of g.calls) { if (c.own || c.status === 'external') continue; (linked[c.app] ??= [0, 0])[0]++; if (c.status === 'linked') linked[c.app][1]++; }
   for (const c of g.calls) {
     const at = { file: c.file, line: c.line, app: c.app, endpoint: `${c.method} ${c.url}` };
     if (c.status === 'own' || c.status === 'external') continue;
     if (linked[c.app][1] / linked[c.app][0] >= 0.2) {
-      if (c.status === 'no-route') { add({ ...at, rule: 'no-route', level: c.partial ? 'warning' : 'error', key: c.url, msg: `No backend route for ${c.method} ${c.url}${c.partial ? ' (the start of this URL could not be read)' : ''}` }); continue; }
+      if (c.status === 'no-route') { add({ ...at, rule: 'no-route', level: c.partial ? 'warning' : 'error', key: c.url, msg: `No ${g.routes.some((r) => r.spec) ? 'endpoint in the API file' : 'backend route'} for ${c.method} ${c.url}${c.partial ? ' (the start of this URL could not be read)' : ''}` }); continue; }
       if (c.status === 'wrong-method') { const mb = c.method === 'POST' && c.hasBody && (!c.send || c.send.open); add({ ...at, rule: 'wrong-method', level: mb ? 'warning' : 'error', key: c.url, msg: `${c.url} exists, but not for ${c.method} (backend accepts ${c.other.join(', ')})${mb ? '. Fine if the body sets _method' : ''}` }); continue; }
     }
     if (c.status !== 'linked') continue; const r = c.route; at.endpoint = `${r.method} ${r.path}`; at.route = r;
@@ -130,15 +147,15 @@ export function check(g) {
     const q = r.request; let s = c.send; if (s?.k === 'obj') { const f = {}; for (const k in s.f) f[k.replace(/\[.*\]$/, '')] = s.f[k]; s = { ...s, f: Object.assign(Object.create(null), f) }; } // images[] arrives as images
     if (q && s && s.k === 'obj') {
       const known = Object.keys(q.f); const unknown = q.open ? [] : Object.keys(s.f).filter((k) => !q.f[k] && !s.f[k].auto && !q.shared?.has(k) && !['_method', '_token'].includes(k) && !(k.endsWith('_confirmation') && q.f[k.replace(/_confirmation$/, '')]));
-      if (!s.open && !q.prepared) for (const k of known) if (q.f[k].req && !s.f[k]) { const hint = near(k, unknown); if (hint) unknown.splice(unknown.indexOf(hint), 1); add({ ...at, rule: 'missing-required', level: 'error', key: k, msg: `API requires "${k}", but it is not sent${hint ? ` (it sends "${hint}")` : ''}`, ref: `${q.src}`, refFile: q.srcFile, refLine: q.srcLine }); }
-      if (!s.typed) for (const k of unknown) { const hint = near(k, known.filter((x) => !s.f[x])); add({ ...at, line: s.f[k].line && !s.src ? s.f[k].line : at.line, rule: 'unknown-sent', level: 'warning', key: k, msg: `Sends "${k}", which the API does not read${hint ? ` (did you mean "${hint}"?)` : ''}`, ref: q.src, refFile: q.srcFile, refLine: q.srcLine }); }
+      if (!s.open && !q.prepared) for (const k of known) if (q.f[k].req && !s.f[k] && !c.query?.names.has(k) && !(c.query?.open && q.f[k].query)) { const hint = near(k, unknown); if (hint) unknown.splice(unknown.indexOf(hint), 1); add({ ...at, rule: 'missing-required', level: 'error', key: k, msg: `API requires "${k}", but it is not sent${hint ? ` (it sends "${hint}")` : ''}`, ref: `${q.src}`, refFile: q.srcFile, refLine: q.srcLine }); }
+      if (!s.typed) for (const k of unknown) { const hint = near(k, known.filter((x) => !s.f[x])); add({ ...at, line: s.f[k].line && !s.src ? s.f[k].line : at.line, rule: 'unknown-sent', level: 'warning', key: k, msg: `Sends "${k}", which the API ${r.spec ? 'file does not list' : 'does not read'}${hint ? ` (did you mean "${hint}"?)` : ''}`, ref: q.src, refFile: q.srcFile, refLine: q.srcLine }); }
     }
     // read fields
     const bad = new Set();
-    for (const x of c.reads) { const m = lookup(r.response, x.path); if (!m || r.failKeys?.has(m.key)) continue; // sent only when something went wrong
+    for (const x of c.reads) { const m = lookup(r.response, x.path); if (!m || r.failKeys?.has(m.key)) continue; if (c.twin?.route && !lookup(c.twin.route.response, x.path)) continue; // sent only when something went wrong
       // Code that tries several names for one thing is fine as long as one of them exists.
-      if (c.reads.some((y) => y !== x && y.file === x.file && Math.abs(y.line - x.line) <= 3 && y.path.length === x.path.length && y.path.slice(0, -1).join() === x.path.slice(0, -1).join() && !lookup(r.response, y.path) && near(m.key, [y.path.at(-1)]))) continue; if (x.maybe || (m.at === 0 && x.path[0] === 'data' && c.mode === 'wrap')) continue; if (bad.has(x.path.slice(0, m.at + 1).join('.') + x.line)) continue; bad.add(x.path.slice(0, m.at + 1).join('.') + x.line); const hint = m.have && near(m.key, m.have); add({ ...at, file: x.file, line: x.line, rule: 'missing-response-field', level: x.soft ? 'warning' : 'error', key: m.key, msg: m.list ? `Reads "${m.key}" from a response that is a list` : `Reads "${m.key}", which the API does not return${hint ? ` (did you mean "${hint}"?)` : m.have.length === 1 && m.have[0] === 'data' ? ' at this level (it is inside "data")' : ''}${x.soft ? '. The fallback value is always used' : ''}`, ref: m.src, refFile: m.srcFile, refLine: m.srcLine, via: x.model }); }
-    if (c.type) { const miss = []; let rs = c.typeOff ? null : r.response; for (const k of c.typeAt ?? []) rs = rs?.k === 'obj' ? rs.f[k]?.s : null; compareType(c.type, rs, [], miss); for (const m of miss) { const hint = near(m.key, m.have); add({ ...at, file: m.file ?? c.file, line: m.line ?? c.line, rule: 'type-mismatch', level: 'warning', key: m.key, msg: `Type ${m.type ?? ''} expects "${m.key}", which the API does not return${hint ? ` (did you mean "${hint}"?)` : ''}`, ref: m.src }); } }
+      if (c.reads.some((y) => y !== x && y.file === x.file && Math.abs(y.line - x.line) <= 3 && y.path.length === x.path.length && y.path.slice(0, -1).join() === x.path.slice(0, -1).join() && !lookup(r.response, y.path) && near(m.key, [y.path.at(-1)]))) continue; if (x.maybe || (m.at === 0 && x.path[0] === 'data' && c.mode === 'wrap')) continue; if (bad.has(x.path.slice(0, m.at + 1).join('.') + x.line)) continue; bad.add(x.path.slice(0, m.at + 1).join('.') + x.line); const hint = m.have && near(m.key, m.have); add({ ...at, file: x.file, line: x.line, rule: 'missing-response-field', group: r.spec ? `r ${at.endpoint} ${x.path.slice(0, m.at + 1).join('.')}` : undefined, level: x.soft || r.spec ? 'warning' : 'error', key: m.key, msg: r.spec ? (m.list ? `Reads "${dots(x.path, m.at)}", but the API file says this is a list` : `Reads "${dots(x.path, m.at)}", which the API file does not list${hint ? ` (did you mean "${hint}"?)` : ''}`) : m.list ? `Reads "${m.key}" from a response that is a list` : `Reads "${m.key}", which the API does not return${hint ? ` (did you mean "${hint}"?)` : m.have.length === 1 && m.have[0] === 'data' ? ' at this level (it is inside "data")' : ''}${x.soft ? '. The fallback value is always used' : ''}`, ref: m.src, refFile: m.srcFile, refLine: m.srcLine, via: x.model }); }
+    if (c.type && !c.twin) { const miss = []; let rs = c.typeOff ? null : r.response; for (const k of c.typeAt ?? []) rs = rs?.k === 'obj' ? rs.f[k]?.s : null; compareType(c.type, rs, [], miss); for (const m of miss) { const hint = near(m.key, m.have); add({ ...at, file: m.file ?? c.file, line: m.line ?? c.line, rule: 'type-mismatch', level: 'warning', key: m.key, msg: `Type ${m.type ?? ''} expects "${m.key}", which the API ${r.spec ? 'file does not list' : 'does not return'}${hint ? ` (did you mean "${hint}"?)` : ''}`, ref: m.src }); } }
   }
   return [...out.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === 'error' ? -1 : 1) || a.file.localeCompare(b.file) || a.line - b.line);
 }

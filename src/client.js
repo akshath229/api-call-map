@@ -7,6 +7,7 @@ export function normUrl(raw, hosts = [], proxies = []) {
   if (raw != null) raw = unmark(raw);
   if (raw == null) return null;
   if (/^[A-Z][\w]*-[\w-]+$/.test(raw)) return null; // a header name
+  raw = raw.replace(/\{\w+\}/g, '{}'); // generated clients keep the names
   let u = raw.replace(/[?#].*$/, '');
   const m = u.match(/^[a-z]+:\/\/([^/]*)(.*)$/i);
   let external = null;
@@ -16,16 +17,25 @@ export function normUrl(raw, hosts = [], proxies = []) {
   const before = s.length; while (s.length > 1 && s[0] === '{}') s = s.slice(1); // a base URL held in a variable
   // "{}orders" at the front is also a base URL
   if (s[0]?.startsWith('{}') && s[0].length > 2 && !raw.startsWith('/')) s[0] = s[0].slice(2);
-  if (!s.length || s.every((x) => x === '{}')) return null;
-  return { url: '/' + s.join('/'), segs: s, partial: before !== s.length && s.length === 1, spoof: raw.match(/[?&]_method=(\w+)/)?.[1]?.toUpperCase(), host: external && !hosts.includes(external) && !/^(localhost|127\.|10\.|192\.168\.)/.test(external) ? external : null, tail: raw.endsWith('{}') && s.at(-1).endsWith('{}') && s.at(-1) !== '{}' };
+  if (!s.length || s.every((x) => /^(api|v\d+)?\{\}$/i.test(x))) return null;
+  const qs = raw.match(/\?(.*)$/)?.[1]; const query = qs === undefined ? (/\{\}$/.test(raw) ? { names: new Set(), open: true } : undefined) : { names: new Set([...qs.matchAll(/(?:^|&)([\w.-]+)(?:\[[^\]=]*\])?=/g)].map((x) => x[1])), open: /(^|&)\{\}|\}\{\}/.test(qs) };
+  return { url: '/' + s.join('/'), query, segs: s, cut: before !== s.length, partial: before !== s.length && s.filter((x) => x !== '{}').length === 1, spoof: raw.match(/[?&]_method=(\w+)/)?.[1]?.toUpperCase(), host: external && !hosts.includes(external) && !/^(localhost|127\.|10\.|192\.168\.)/.test(external) ? external : null, tail: raw.endsWith('{}') && s.at(-1).endsWith('{}') && s.at(-1) !== '{}' };
 }
 // Parameters stay marked while a URL is built, so a function that only passes its URL on can be recognised.
 export const mark = (n) => `\u0001${n}\u0001`;
 export const unmark = (s) => s?.replace(/\u0001\w+\u0001/g, '{}') ?? null;
+// Parameter names that choose an endpoint, unlike an id.
+const PART = /^(name|type|kind|resource|resources|entity|endpoint|path|url|uri|model|module|action|section|suffix|route)$/i;
+// True when a URL names something besides its unknown parts.
+export const says = (raw) => !!normUrl(unmark(raw))?.segs.some((s) => !/^(api|v\d+)?(\{\})*$/i.test(s));
 // The parameter that carries the URL, when nothing else in the text says which endpoint it is.
 export function urlParam(raw, proxies = []) {
   const ms = [...(raw ?? '').matchAll(/\u0001(\w+)\u0001/g)]; if (!ms.length) return null; const u = normUrl(unmark(raw), [], proxies);
-  if (u && u.segs.some((s) => !/^(api|v\d+|\{\}|(\{\})+)$/i.test(s))) return null; return ms.at(-1)[1];
+  if (u && u.segs.some((s) => !/^(api|v\d+)?(\{\})*$/i.test(s))) {
+    const path = raw.replace(/\?.*$/, ''); const glued = path.match(/([^/])\u0001(\w+)\u0001$/); if (glued && !/^(q|qs|query\w*|search|params?|filters?|suffix)$/i.test(glued[2]) && (/[}\u0001]/.test(glued[1]) || PART.test(glued[2]))) return glued[2]; // `/project/${id}${endpoint}`
+    return [...path.matchAll(/\/\u0001(\w+)\u0001/g)].map((m) => m[1]).find((n) => PART.test(n)) ?? null;
+  }
+  return ms.at(-1)[1];
 }
 export const BODY = /^(parameters|params|body|data|payload|fields|json|formData|formdata)$/;
 // Method names that streams, timers, controllers and lists also have. On an unknown object they prove nothing.
@@ -46,8 +56,8 @@ export class ClientBase {
   call(id, mk) { this.memo ??= {}; if (!(id in this.memo)) { const c = mk(); if (c) { c.id = id; c.reads ??= []; if (!c.template) this.calls.push(c); } this.memo[id] = c; } return this.memo[id]; }
   // A function that takes the URL as a parameter is a wrapper: each call to it is an API call.
   wrap(info, w) { if (!info || info.wrapper) return info?.wrapper?.call; const call = { app: this.app, template: true, reads: [], url: '?', segs: [], mode: w.mode, file: w.file, line: w.line }; info.wrapper = { cb: dict(), ...w, call }; this.templates.push(call); return call; }
-  viaWrapper(info, id, mk) { const w = info?.wrapper; if (!w) return null; const c = this.call('w:' + id, () => { const x = mk(w); return x?.template ? x : x && { ...x, method: w.method, mode: w.mode, template_: w.call, type: x.type ?? w.call.type }; }); if (c?.type && !c.template) { const at = info.ret?.call === w.call ? info.ret : null; c.typeAt = at && !at.cls ? at.path : at?.cls ? [...at.path, this.dataKey(at.cls)].filter(Boolean) : null; c.typeOff = !at; } if (!c) return null; const r = info.ret; return r?.call === w.call ? { ...r, call: c } : r ? null : { call: c, path: [], stage: 'gone' }; }
-  finish() { for (const c of this.calls) { if (c.template_) { c.reads = [...c.template_.reads, ...c.reads]; delete c.template_; } } }
+  viaWrapper(info, id, mk) { const w = info?.wrapper; if (!w) return null; const c = this.call('w:' + id, () => { const x = mk(w); return x?.template ? x : x && { ...x, method: x.method ?? w.method, mode: w.mode, template_: w.call, type: x.type ?? w.call.type }; }); if (c?.type && !c.template) { const at = info.ret?.call === w.call ? info.ret : null; c.typeAt = at && !at.cls ? at.path : at?.cls ? [...at.path, this.dataKey(at.cls)].filter(Boolean) : null; c.typeOff = !at; } if (!c) return null; const r = info.ret; return r?.call === w.call ? { ...r, call: c } : r ? null : { call: c, path: [], stage: 'gone' }; }
+  finish() { for (const c of this.calls) if (c.twin && !c.twin.reads.length) c.twin.reads = c.reads; for (const c of this.calls) { if (c.template_) { c.reads = [...c.template_.reads, ...c.reads]; delete c.template_; } } }
   // Each pass knows more than the one before, so what was read is worked out afresh.
   fresh() { for (const c of [...this.calls, ...this.templates]) { c.reads = []; c.seen = undefined; } }
   read(v, at) {

@@ -11,7 +11,7 @@ export function unused(g, envelope = []) {
   // Several methods can share one route line (any, match, PUT with PATCH). One caller is enough for all of them.
   const maybe = new Set(g.calls.flatMap((c) => c.may ?? [])); // a URL built at run time could be any of these
   const group = new Map();
-  for (const r of g.routes) { if (!/^\/api(\/|$)/.test(r.path)) continue; const k = `${r.path} ${r.handler === 'closure' || r.handler === '?' ? r.line : r.handler}`; const x = group.get(k) ?? group.set(k, { methods: [], path: r.path, file: r.file, line: r.line, calls: 0 }).get(k); if (!x.methods.includes(r.method)) x.methods.push(r.method); x.calls += (r.calls?.length ?? 0) + (maybe.has(r) ? 1 : 0); }
+  for (const r of g.routes) { if (!r.spec && !/^\/api(\/|$)/.test(r.path)) continue; const k = `${r.path} ${r.handler === 'closure' || r.handler === '?' ? r.line : r.handler}`; const x = group.get(k) ?? group.set(k, { methods: [], path: r.path, file: r.file, line: r.line, calls: 0 }).get(k); if (!x.methods.includes(r.method)) x.methods.push(r.method); x.calls += (r.calls?.length ?? 0) + (maybe.has(r) ? 1 : 0); }
   const uncalled = [...group.values()].filter((x) => !x.calls).map((x) => ({ endpoint: `${x.methods.length === 5 ? 'ANY' : x.methods.join('|')} ${x.path}`, file: x.file, line: x.line }));
 
   const unread = [];

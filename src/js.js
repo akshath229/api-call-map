@@ -2,7 +2,7 @@
 import fs from 'fs';
 import path from './path.js';
 import { parse, kids, line, find, walk, ANY, VAL, obj, dict } from './ts.js';
-import { ClientBase, normUrl, VERB, HTTP_HINT, mark, urlParam, BODY, COMMON } from './client.js';
+import { ClientBase, normUrl, VERB, HTTP_HINT, mark, unmark, urlParam, BODY, COMMON, says } from './client.js';
 
 const FN = new Set(['arrow_function', 'function_declaration', 'function_expression', 'method_definition', 'generator_function_declaration']);
 const EXT = /\.(ts|tsx|js|jsx|mjs|vue|svelte)$/;
@@ -20,8 +20,8 @@ export class JsClient extends ClientBase {
   }
   static detect(dir) { try { const j = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); return !!j; } catch { return false; } }
   scan() {
-    this.files = walk(this.root).filter((f) => EXT.test(f) && !/\.(spec|test|stories|min|config)\.\w+$|service-worker/.test(f) && !/[\\/]public[\\/]/.test(f.slice(this.root.length)));
-    this.types = dict(); this.src = dict();
+    this.files = walk(this.root).filter((f) => EXT.test(f) && !/\.(spec|test|stories|min|config)\.\w+$|service-worker/.test(f) && !/[\\/]public[\\/]/.test(f.slice(this.root.length)) && !this.cfg.nested?.some((d) => d !== this.root && d.startsWith(this.root + '/') && f.startsWith(d + '/')));
+    this.types = dict(); this.src = dict(); this.dropBackend();
     for (const f of this.files) {
       let src = fs.readFileSync(f, 'utf8'); if (src.length > 1.5e6) continue;
       if (/\.(vue|svelte)$/.test(f)) { let out = ''; let last = 0; for (const m of src.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) { const s = m.index + m[0].indexOf('>') + 1; out += src.slice(last, s).replace(/[^\n]/g, ' ') + m[1] + ';'; last = s + m[1].length + 1; } src = out; }
@@ -35,6 +35,13 @@ export class JsClient extends ClientBase {
     this.axiosNames = new Set(); for (const k in this.consts) if (/^axios\.create\(/.test(this.consts[k]?.node.text ?? '')) this.axiosNames.add(k);
     for (this.pass = 0; this.pass < 7; this.pass++) { const count = () => [...(this.infos?.values() ?? [])].map((x) => (x.ret ? 'r' + x.ret.path.join('.') + (x.ret.cls ?? '') + x.ret.stage : '') + (x.wrapper ? 'w' : '')).join(); const n = count(); this.fresh(); for (const f in this.trees) this.evalFile(f); if (this.pass && n === count()) break; }
     this.finish(); return this.calls;
+  }
+  // Server code in the same package calls other services, not this API.
+  dropBackend() {
+    const FRAME = /(?:from\s+|require\(\s*|import\s+)['"](?:express|fastify|koa|hono|@hapi\/hapi|@nestjs\/(?:core|common)|restify|@adonisjs\/core)['"]/; const top = (f) => { const s = path.relative(this.root, f).split('/'); return s[0] === 'src' && s.length > 2 ? 'src/' + s[1] : s.length > 1 ? s[0] : ''; };
+    const hit = new Set(); let any = false; for (const f of this.files) if (/\.[cm]?[jt]s$/.test(f) && fs.statSync(f).size < 1.5e6 && FRAME.test(fs.readFileSync(f, 'utf8'))) { any = true; hit.add(top(f)); }
+    if (!any) return; if (!this.files.some((f) => /\.(tsx|jsx|vue|svelte)$/.test(f))) { this.files = []; return; }
+    this.files = this.files.filter((f) => { const t = top(f); return !(hit.has(t) && /(^|\/)(server|backend|api)$/i.test(t)) || /\.(tsx|jsx|vue|svelte)$/.test(f); });
   }
   // Next.js API routes belong to this app. A catch-all one such as api/proxy/[...path] passes calls on to the backend.
   nextRoutes() {
@@ -70,7 +77,7 @@ export class JsClient extends ClientBase {
       if (p.type === 'arguments') { inArgs = true; continue; }
       if (p.type === 'call_expression' && inArgs) {
         const f = p.childForFieldName('function').text.replace(/\s/g, ''); const k = f.split('.').pop();
-        if (/^(onMounted|onBeforeMount|onActivated|onServerPrefetch|useEffect|useLayoutEffect|useAsyncData|onMount|useQuery|useInfiniteQuery)$/.test(k)) s.t ??= 'load'; else if (/^(watch|watchEffect|watchDebounced)$/.test(k)) s.t ??= 'change'; else if (/^(setInterval|useIntervalFn)$/.test(k)) s.timer = true; else if (/^(forEach|map|flatMap)$/.test(k)) s.loop = true; else if (/^Promise\.(all|allSettled)$/.test(f)) s.par = true; else if (/^(addEventListener|\$?on)$/.test(k)) s.t ??= 'change'; else if (k === 'useMutation') s.t ??= 'action';
+        if (/^(onMounted|onBeforeMount|onActivated|onServerPrefetch|useEffect|useLayoutEffect|useAsyncData|onMount|useQuery|useInfiniteQuery|useSWR|useSWRImmutable)$/.test(k)) s.t ??= 'load'; else if (/^(watch|watchEffect|watchDebounced)$/.test(k)) s.t ??= 'change'; else if (/^(setInterval|useIntervalFn)$/.test(k)) s.timer = true; else if (/^(forEach|map|flatMap)$/.test(k)) s.loop = true; else if (/^Promise\.(all|allSettled)$/.test(f)) s.par = true; else if (/^(addEventListener|\$?on)$/.test(k)) s.t ??= 'change'; else if (k === 'useMutation') s.t ??= 'action';
       }
       inArgs = false; if (FN.has(p.type) && this.infos?.has(`${this.cur}:${p.startIndex}`)) break;
     }
@@ -83,7 +90,7 @@ export class JsClient extends ClientBase {
   target(f, ctx) {
     const name = f?.type === 'identifier' ? f.text : f?.type === 'member_expression' ? f.childForFieldName('property').text : null; if (!name || !this.fns[name]) return null;
     if (f.type === 'member_expression') {
-      let o = f.childForFieldName('object').text.split(/[.(]/)[0]; const own = o === 'this' ? ctx.info?.owner : o; const cls = this.consts[o]?.node.text.match(/^new (\w+)/)?.[1];
+      if (/^(this\.)?\$?props$/.test(f.childForFieldName('object').text)) return null; /* a callback from the parent */ let o = f.childForFieldName('object').text.split(/[.(]/)[0]; const own = o === 'this' ? ctx.info?.owner : o; const cls = this.consts[o]?.node.text.match(/^new (\w+)/)?.[1];
       const hit = this.fns[name].filter((x) => x.owner && (x.owner === own || x.owner === cls)); if (hit.length === 1) return hit[0]; if (COMMON.has(name) && !this.src[ctx.file]?.imp[o]) return null;
     } else { const same = this.fns[name].filter((x) => x.file === ctx.file && !x.owner); if (same.length === 1) return same[0]; }
     return this.uniq(name);
@@ -95,7 +102,7 @@ export class JsClient extends ClientBase {
     if (n.type === 'template_string') { let out = ''; let pos = n.startIndex + 1; const t = n.text, b = n.startIndex; for (const s of kids(n).filter((c) => c.type === 'template_substitution')) { out += t.slice(pos - b, s.startIndex - b) + (this.text(kids(s)[0], ctx, d + 1) ?? '{}'); pos = s.endIndex; } return out + t.slice(pos - b, -1); }
     if (n.type === 'binary_expression' && n.child(1)?.text === '+') { const [a, b] = kids(n).map((x) => this.text(x, ctx, d + 1)); return a ?? b ? (a ?? '{}') + (b ?? '{}') : null; }
     if (/^(parenthesized|as|non_null|satisfies)_expression$/.test(n.type)) return this.text(kids(n)[0], ctx, d + 1);
-    if (n.type === 'ternary_expression') return this.text(n.childForFieldName(ctx.pick ? 'alternative' : 'consequence'), ctx, d + 1);
+    if (n.type === 'ternary_expression') { const [a, b] = ctx.pick ? ['alternative', 'consequence'] : ['consequence', 'alternative']; const x = n.childForFieldName(a); return this.text(/^(null|undefined|false|''|"")$/.test(x?.text) && n.childForFieldName(b).type !== 'string' ? n.childForFieldName(b) : x, ctx, d + 1); }
     if (n.type === 'binary_expression' && /^(\?\?|\|\|)$/.test(n.childForFieldName('operator')?.text)) return kids(n).map((x) => this.text(x, ctx, d + 1)).find((t) => t && !/^\u0001/.test(t)) ?? null;
     if (n.type === 'identifier') { const l = ctx.locals?.[n.text]; if (l) return this.text(l, { ...ctx, locals: { ...ctx.locals, [n.text]: null } }, d + 1); if (ctx.pnames?.includes(n.text)) return mark(n.text); const c = this.consts[`${ctx.file}::${n.text}`] ?? this.consts[n.text]; return c ? this.text(c.node, { file: c.file }, d + 1) : null; }
     if (n.type === 'member_expression' && this.consts[n.text]) return this.text(this.consts[n.text].node, {}, d + 1);
@@ -110,6 +117,13 @@ export class JsClient extends ClientBase {
     const ts = exprs.map((e) => this.text(e, { pnames: ps, file }, d + 1)).filter(Boolean); const size = (t) => t.replace(/\u0001\w+\u0001|\{\}/g, '').length; const t = ts.sort((a, b) => size(b) - size(a))[0]; if (!t || !size(t)) return null;
     return t.replace(/\u0001(\w+)\u0001/g, (m, k) => (as[ps.indexOf(k)] && this.text(as[ps.indexOf(k)], ctx, d + 1)) || '{}');
   }
+  // The object argument of request({ url, method, data }) and of clients generated from an API file.
+  options(args, f) {
+    for (const a of args.slice(0, 2)) { if (a.type !== 'object') continue; const u = this.prop(a, 'url'); if (!u) continue; const m = unq(this.prop(a, 'method') ?? this.prop(a, 'type')); const p = f.type === 'member_expression' ? f.childForFieldName('property').text : ''; const t = unq(u) ?? u.text; if (VERB.has(m?.toLowerCase()) || (VERB.has(p) && /^[`'"]?\//.test(t)) || (/^(ajax|request)$/.test(p || f.text) && /^[`'"]?\/?[\w$]/.test(t))) return a; }
+    return null;
+  }
+  // The URL of a wrapper with this call's arguments put in. Null when no argument says anything about it.
+  fill(w, args, ctx) { let known = says(w.raw); const out = w.raw.replace(/\u0001(\w+)\u0001/g, (m, k) => { const i = k === w.param ? w.idx : w.names?.indexOf(k) ?? -1; if (i < 0) return '{}'; if (!args[i]) return ''; const t = this.text(args[i], ctx); if (t) known = true; return t ?? '{}'; }); return known ? out : null; }
   constObj(n, d) { if (n?.type === 'identifier') { let c = this.consts[n.text]?.node; while (c && /^(as|satisfies)_expression$/.test(c.type)) c = kids(c)[0]; return c?.type === 'object' ? c : null; } if (n?.type === 'member_expression') { const o = this.constObj(n.childForFieldName('object'), d); const v = o && this.prop(o, n.childForFieldName('property').text); return v?.type === 'object' ? v : null; } return null; }
   prop(o, k) { const p = kids(o).find((x) => x.type === 'pair' && x.childForFieldName('key').text.replace(/['"]/g, '') === k); return p?.childForFieldName('value'); }
 
@@ -146,21 +160,25 @@ export class JsClient extends ClientBase {
   // ---- calls ---------------------------------------------------------
   tryCall(n, ctx) {
     let f = n.childForFieldName('function'); if (f?.type === 'await_expression') f = kids(f)[0]; const args = kids(n.childForFieldName('arguments') ?? { namedChildren: [] }); if (!f || !args.length || !args[0]) return null;
-    const S = this.src[ctx.file]; let method, url = args[0], data = null, mode, optNode, verb;
+    const S = this.src[ctx.file]; let method, url = args[0], data = null, mode, optNode, verb, more = null, body$ = false;
     const isAx = (x) => S.axios.has(x) || this.axiosNames.has(x) || x === 'axios';
-    if (f.type === 'identifier' && FETCHY.has(f.text)) { mode = f.text === 'fetch' ? 'fetch' : 'direct'; optNode = args[1]; const m = optNode?.type === 'object' && this.prop(optNode, 'method'); method = m ? (unq(m) ?? '?').toUpperCase() : optNode && optNode.type !== 'object' ? '?' : 'GET'; if (optNode?.type === 'object' && kids(optNode).some((x) => x.type === 'shorthand_property_identifier' && x.text === 'method')) method = '?'; if (optNode?.type === 'object') data = this.prop(optNode, 'body'); }
+    if (f.type === 'identifier' && FETCHY.has(f.text)) { mode = f.text === 'fetch' ? 'fetch' : 'direct'; optNode = args[1]; if (optNode?.type === 'identifier' && ctx.locals?.[optNode.text]?.type === 'object') { const nm = optNode.text; optNode = ctx.locals[nm]; const b = ctx.body?.match(new RegExp(`\\b${nm}\\.body\\s*=\\s*(?:JSON\\.stringify\\()?(\\w+)`)); if (b) data = { type: 'identifier', text: b[1] }; } const m = optNode?.type === 'object' && this.prop(optNode, 'method'); method = m ? (unq(m) ?? '?').toUpperCase() : optNode && optNode.type !== 'object' ? '?' : 'GET'; if (optNode?.type === 'object' && kids(optNode).some((x) => x.type === 'shorthand_property_identifier' && x.text === 'method')) method = '?'; if (optNode?.type === 'object') data = this.prop(optNode, 'body') ?? data; }
     else if (f.type === 'identifier' && isAx(f.text) && args[0].type === 'object') { mode = 'axios'; url = this.prop(args[0], 'url'); method = (unq(this.prop(args[0], 'method')) ?? 'GET').toUpperCase(); data = this.prop(args[0], 'data'); if (!url) return null; }
-    else if (f.type === 'member_expression' && VERB.has(verb = f.childForFieldName('property').text)) {
+    else if (f.type === 'identifier' && /^useSWR(Immutable)?$/.test(f.text)) { mode = 'axios'; method = 'GET'; const t = this.text(url, ctx); if (!t || !/^(\/|https?:|\{\})/.test(unmark(t))) return null; }
+    else if ((optNode = this.options(args, f))) { mode = 'wrap'; url = this.prop(optNode, 'url'); const m = this.prop(optNode, 'method') ?? this.prop(optNode, 'type'); method = (unq(m) ?? f.childForFieldName('property')?.text ?? 'GET').replace('$', '').toUpperCase(); if (!VERB.has(method.toLowerCase())) method = unq(m) || m ? '?' : 'GET'; data = this.prop(optNode, 'data') ?? this.prop(optNode, 'body') ?? this.prop(optNode, 'json'); const q = this.prop(optNode, 'params') ?? this.prop(optNode, 'query'); if (!data && q) data = q; else if (q) more = q; if (!data && kids(optNode).some((x) => x.type === 'spread_element' || (x.type === 'shorthand_property_identifier' && /^(data|body|params|query)$/.test(x.text)))) { const sh = kids(optNode).find((x) => x.type === 'shorthand_property_identifier' && /^(data|body|params|query)$/.test(x.text)); if (sh) data = { type: 'identifier', text: sh.text }; } }
+    else if (f.type === 'member_expression' && /^(GET|POST|PUT|PATCH|DELETE)$/.test(f.childForFieldName('property').text) && /^['"]\//.test(url.text)) { mode = 'axios'; method = f.childForFieldName('property').text; if (args[1]?.type === 'object') { data = this.prop(args[1], 'body'); const p = this.prop(args[1], 'params'); const q = p?.type === 'object' ? this.prop(p, 'query') : null; if (!data) data = q; else more = q; } }
+    else if (f.type === 'member_expression' && VERB.has(verb = f.childForFieldName('property').text.replace(/^\$(?=\w)/, ''))) {
+      if (/^\$/.test(f.childForFieldName('property').text)) body$ = true;
       const o = f.childForFieldName('object'); const rt = o.text; const last = rt.replace(/\(.*$/s, '').split('.').pop(); const first = rt.split(/[.(]/)[0];
       const ax = isAx(first) || isAx(last); if (!ax && !HTTP_HINT.test(last) && !HTTP_HINT.test(first)) return null; if (/^(app|router|server|request|req|searchParams|headers|cookies)$/i.test(last) && !ax) return null; if (args[1] && FN.has(args[1].type)) return null;
-      mode = ax ? 'axios' : 'wrap'; method = verb.toUpperCase(); if (['post', 'put', 'patch'].includes(verb)) data = args[1]; else if (verb === 'delete' && args[1]?.type === 'object') data = this.prop(args[1], 'data') ?? (ax ? null : args[1]);
+      mode = body$ ? 'direct' : ax ? 'axios' : 'wrap'; method = verb.toUpperCase(); if (['post', 'put', 'patch'].includes(verb)) data = args[1]; else if (verb === 'delete' && args[1]?.type === 'object') data = this.prop(args[1], 'data') ?? (ax ? null : args[1]);
     } else return null;
-    const at = { file: ctx.file, line: line(n) }; const raw = this.text(url, ctx); const up = urlParam(raw, this.proxies); if (up && ctx.info && ctx.pnames.includes(up)) return this.wrap(ctx.info, { param: up, idx: ctx.pnames.indexOf(up), raw, method, mode, bodyIdx: ctx.pnames.findIndex((p) => BODY.test(p)), ...at }); const u = normUrl(raw, this.cfg.hosts, this.proxies);
+    const at = { file: ctx.file, line: line(n) }; const raw = this.text(url, ctx); const up = urlParam(raw, this.proxies); const mv = optNode?.type === 'object' && method === '?' ? this.prop(optNode, 'method')?.text.match(/^\w+/)?.[0] ?? 'method' : null; if (up && ctx.info && ctx.pnames.includes(up)) return this.wrap(ctx.info, { param: up, idx: ctx.pnames.indexOf(up), raw, method, names: ctx.pnames, mIdx: mv ? ctx.pnames.indexOf(mv) : -1, mode, bodyIdx: ctx.pnames.findIndex((p) => BODY.test(p)), ...at }); const u = normUrl(raw, this.cfg.hosts, this.proxies);
     if (!u) { if (!/^(url|input|path|endpoint|uri)$/.test(url.text) || mode !== 'fetch') this.unresolved.push({ ...at, method, why: 'URL is built at runtime', text: url.text.slice(0, 80) }); return null; }
     const T = kids(kids(n).find((k) => k.type === 'type_arguments') ?? { namedChildren: [] })[0];
-    let send = data ? this.payload(data, ctx) : null, hasBody = !!data;
+    let send = data ? this.payload(data, ctx) : null, hasBody = !!data; if (more) { const q = this.payload(more, ctx); send = q && send ? { ...send, f: dict({ ...q.f, ...send.f }), open: q.open || send.open } : null; }
     // Query parameters count as input too: axios-style { params: {...} }.
-    const opt = f.type === 'member_expression' ? args[['post', 'put', 'patch'].includes(verb) ? 2 : 1] : null;
+    const opt = f.type === 'member_expression' && verb ? args[['post', 'put', 'patch'].includes(verb) ? 2 : 1] : null;
     if (opt?.type === 'object') { const sh = kids(opt).find((x) => x.type === 'shorthand_property_identifier' && x.text === 'params'); const pv = this.prop(opt, 'params'); if (pv || sh) { const q = this.payload(pv ?? { type: 'identifier', text: 'params' }, ctx); hasBody = true; send = q && (send || !data) ? { ...q, f: dict({ ...send?.f, ...q.f }), open: q.open || !!send?.open, typed: undefined } : null; } } else if (opt && opt.type !== 'undefined' && !FN.has(opt.type)) { hasBody = true; if (send) send = { ...send, open: true }; }
     return { app: this.app, method, ...u, ...at, fn: ctx.name, info: ctx.info, site: this.site(n), send, hasBody, mode, type: T ? this.type(T) : null };
   }
@@ -215,7 +233,8 @@ export class JsClient extends ClientBase {
     let f = n.childForFieldName('function'); if (f?.type === 'await_expression') f = kids(f)[0]; const args = kids(n.childForFieldName('arguments') ?? { namedChildren: [] });
     const c = this.call(`${ctx.file}:${n.startIndex}:${n.endIndex}`, () => this.tryCall(n, ctx));
     if (c) {
-      args.forEach((a) => this.ev(a, ctx)); if (args[0]?.type === 'ternary_expression') this.call(`${ctx.file}:${n.startIndex}:b`, () => this.tryCall(n, { ...ctx, pick: 1 }));
+      if (c.mode === 'wrap' && !c.template && !c.joined) { const w = this.target(f, ctx)?.wrapper; if (w && (w.raw.match(/\u0001\w+\u0001/g)?.length ?? 0) > 1) { const raw = this.fill(w, args, ctx); const u = raw && normUrl(raw, this.cfg.hosts, this.proxies); if (u && u.segs.length > c.segs.length) { Object.assign(c, u); c.joined = true; } } }
+      args.forEach((a) => this.ev(a, ctx)); if ((args[0]?.type === 'identifier' ? ctx.locals?.[args[0].text] : args[0])?.type === 'ternary_expression' || kids(args[0] ?? { namedChildren: [] }).some((x) => x.type === 'template_substitution' && (kids(x)[0]?.type === 'ternary_expression' || ctx.locals?.[kids(x)[0]?.text]?.type === 'ternary_expression'))) { const b = this.call(`${ctx.file}:${n.startIndex}:b`, () => this.tryCall(n, { ...ctx, pick: 1 })); if (b && b.url !== c.url && !b.template && !c.template) { b.twin = c; c.twin = b; } }
       const own = c.mode === 'wrap' ? this.target(f, ctx) : null; if (own && own !== ctx.info && own.ret?.call.template && own.ret.call !== c) { if (c.type && own.ret.cls) c.typeAt = [this.dataKey(own.ret.cls)].filter(Boolean); return { ...own.ret, call: c }; }
       return { call: c, path: [], stage: c.mode === 'direct' ? 'body' : 'resp' };
     }
@@ -233,7 +252,7 @@ export class JsClient extends ClientBase {
     }
     args.forEach((a) => this.ev(a, ctx));
     const name = f?.type === 'identifier' ? f.text : f?.type === 'member_expression' ? f.childForFieldName('property').text : null;
-    const wt = this.target(f, ctx); if (wt?.wrapper) { const w = this.viaWrapper(wt, `${ctx.file}:${n.startIndex}:${n.endIndex}`, (w) => { const t = args[w.idx] && this.text(args[w.idx], ctx); const at = { file: ctx.file, line: line(n) }; if (!t) { if (args[w.idx]) this.unresolved.push({ ...at, method: w.method, why: 'URL is built at runtime', text: args[w.idx].text.slice(0, 80) }); return null; } const raw = w.raw.split(mark(w.param)).join(t); const up = urlParam(raw, this.proxies); if (up && ctx.info && ctx.pnames?.includes(up)) return this.wrap(ctx.info, { param: up, idx: ctx.pnames.indexOf(up), raw, method: w.method, mode: w.mode, bodyIdx: ctx.pnames.findIndex((p) => BODY.test(p)), ...at }); const u = normUrl(raw, this.cfg.hosts, this.proxies); const bd = args[w.bodyIdx]; const T = kids(kids(n).find((k) => k.type === 'type_arguments') ?? { namedChildren: [] })[0]; return u ? { app: this.app, ...u, file: ctx.file, line: line(n), fn: ctx.name, info: ctx.info, site: this.site(n), send: bd ? this.payload(bd, ctx) : null, hasBody: !!bd, type: T ? this.type(T) : null } : null; }); if (w) return w.stage === 'gone' ? null : w; }
+    const wt = this.target(f, ctx); if (wt?.wrapper) { const w = this.viaWrapper(wt, `${ctx.file}:${n.startIndex}:${n.endIndex}`, (w) => { let t = args[w.idx] && this.text(args[w.idx], ctx); const at = { file: ctx.file, line: line(n) }; const wm = w.mIdx >= 0 && args[w.mIdx] ? unq(args[w.mIdx])?.toUpperCase() ?? '?' : w.method; const mUp = w.mIdx >= 0 && args[w.mIdx]?.type === 'identifier' ? ctx.pnames?.indexOf(args[w.mIdx].text) ?? -1 : -1; const raw = this.fill(w, args, ctx); if (raw && !t) t = '{}'; if (!t) { if (args[w.idx]) this.unresolved.push({ ...at, method: w.method, why: 'URL is built at runtime', text: args[w.idx].text.slice(0, 80) }); return null; } const up = urlParam(raw, this.proxies); if (up && ctx.info && ctx.pnames?.includes(up)) return this.wrap(ctx.info, { param: up, idx: ctx.pnames.indexOf(up), raw, method: wm, names: ctx.pnames, mIdx: mUp, mode: w.mode, bodyIdx: ctx.pnames.findIndex((p) => BODY.test(p)), ...at }); const u = normUrl(raw, this.cfg.hosts, this.proxies); const bd = args[w.bodyIdx]; const T = kids(kids(n).find((k) => k.type === 'type_arguments') ?? { namedChildren: [] })[0]; return u ? { app: this.app, ...u, method: wm, file: ctx.file, line: line(n), fn: ctx.name, info: ctx.info, site: this.site(n), send: bd ? this.payload(bd, ctx) : null, hasBody: !!bd, type: T ? this.type(T) : null } : null; }); if (w) return w.stage === 'gone' ? null : w; }
     const to = this.target(f, ctx); if (to) { if (to !== ctx.info) this.calledBy(to, { file: ctx.file, fn: ctx.name, line: line(n), info: ctx.info, site: this.site(n) }); return to.ret ? { ...to.ret } : null; }
     return null;
   }
