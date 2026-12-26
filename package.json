@@ -1,0 +1,41 @@
+{
+  "name": "api-call-map",
+  "version": "0.1.0",
+  "description": "See which screen calls which API, and catch mismatches between Laravel and your Flutter, Next.js, React or Vue apps",
+  "scripts": {
+    "test": "node --test test/api-call-map.test.js"
+  },
+  "dependencies": {
+    "tree-sitter-wasms": "^0.1.13",
+    "web-tree-sitter": "^0.25.10"
+  },
+  "type": "module",
+  "bin": {
+    "api-call-map": "bin/api-call-map.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "skill",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "laravel",
+    "flutter",
+    "dart",
+    "nextjs",
+    "react",
+    "vue",
+    "api",
+    "api-contract",
+    "static-analysis",
+    "cli",
+    "visualization",
+    "claude-code"
+  ],
+  "license": "MIT",
+  "author": "Aksath"
+}

@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from '../src/path.js';
+import { fileURLToPath } from 'url';
+import { scan, check } from '../src/core.js';
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixture');
+const g = await scan({ base: root, roots: [root] });
+const found = check(g);
+const has = (rule, key, file) => found.find((f) => f.rule === rule && f.key === key && f.file.includes(file));
+const call = (fn) => g.calls.find((c) => c.fn === fn);
+
+test('reads Laravel routes with the api prefix', () => assert.deepEqual(g.routes.map((r) => `${r.method} ${r.path}`).filter((x) => !x.includes('books')), ['GET /api/orders', 'POST /api/orders', 'GET /api/orders/{id}']));
+test('finds a required field that is sent under another name', () => assert.match(has('missing-required', 'item_count', 'purchase_repository').msg, /sends "count"/));
+test('follows a response through a helper into a page', () => assert.ok(has('missing-response-field', 'amount', 'page.tsx')));
+test('links every common Flutter call style', () => { for (const fn of ['globalDio', 'localDio', 'viaHttp', 'one', 'viaWrapper']) assert.equal(call(fn)?.status, 'linked', fn); });
+test('a field with a fallback is a warning', () => assert.equal(has('missing-response-field', 'price', 'styles.dart').level, 'warning'));
+test('understands _method', () => assert.equal(call('spoofed').status, 'wrong-method'));
+test('correct calls produce no findings', () => assert.equal(found.filter((f) => f.file.includes('styles.dart') && f.key !== 'price' && f.rule !== 'wrong-method').length, 0));
+test('records who uses a call', () => assert.equal(call('placePurchase').usedBy[0].fn, 'submit'));
+test('the map links page, function, endpoint and fields', async () => {
+  const { mapData, mapHtml } = await import('../src/map.js'); const d = mapData(g); const e = d.eps.find((x) => x.m === 'GET' && x.u === '/api/orders');
+  const c = e.calls.find((x) => x.fn === 'listPurchases'); assert.deepEqual(c.pages.map((p) => [p.f, p.page]), [['admin/app/orders/page.tsx', true]]);
+  assert.ok(e.issues.some((i) => i.key === 'amount')); assert.ok(d.eps.every((x) => x.calls.length)); assert.equal(mapData(g, { app: 'mobile' }).apps.length, 1);
+  assert.ok(!mapHtml({ ...d, title: '</script><b>' }).includes('</script><b>'));
+});
+test('lists the calls of a screen in order, through bloc events', async () => {
+  const { mapData } = await import('../src/map.js'); const d = mapData(g); const p = d.pages.find((x) => x.f.endsWith('orders_page.dart'));
+  const show = p.g.map((x) => [x.t, x.label, x.items.map((y) => [`${d.eps[y.e].m} ${d.eps[y.e].u}`, y.n, !!y.timer])]);
+  assert.deepEqual(show, [['load', undefined, [['GET /api/orders', 2, true]]], ['action', 'onPressed', [['GET /api/orders/{id}', 1, false]]]]);
+});
+test('follows Flutter wrappers with named parameters, constants, callbacks and a response class', () => {
+  const b = call('buy'); assert.equal(b.status, 'linked'); assert.equal(b.route.path, '/api/v1/books/buy');
+  assert.ok(has('missing-required', 'count', 'server_api')); assert.ok(has('missing-response-field', 'price', 'server_api')); assert.equal(call('quote').status, 'linked'); assert.ok(has('missing-response-field', 'cost', 'server_api'));
+  assert.ok(!found.some((f) => f.key === 'session_key' || f.key === 'status'));
+});
+test('follows a TypeScript client class, static endpoints, a proxy route and both sides of a choice', () => {
+  const cs = g.calls.filter((c) => c.file.endsWith('books/page.tsx')); assert.deepEqual(cs.map((c) => c.status).sort(), ['linked', 'linked', 'own']);
+  assert.ok(has('missing-response-field', 'sum', 'books/page.tsx')); assert.ok(!g.unresolved.some((u) => u.file.includes('core/client')));
+});
+test('does not mistake a response class for response fields', () => assert.ok(!found.some((f) => /^(isSuccess|dataMap)$/.test(f.key))));
+test('resolves static getters, callbacks passed on and nested wrappers', () => {
+  assert.equal(call('load').status, 'linked'); assert.ok(has('missing-response-field', 'page_total', 'server_api'));
+  assert.equal(call('sellNow').status, 'linked'); assert.match(found.find((f) => f.key === 'count' && f.msg.includes('"counts"')).msg, /requires "count"/);
+});
+test('counts query params as input and places type arguments inside the envelope', () => {
+  const m = found.filter((f) => f.file.endsWith('params.tsx')); assert.deepEqual(m.map((f) => [f.rule, f.key]), [['unknown-sent', 'note'], ['type-mismatch', 'nope']]);
+});
+test('follows a typed helper function around the client', () => {
+  const m = found.filter((f) => f.file.endsWith('typed.tsx')); assert.deepEqual(m.map((f) => [f.rule, f.key]).sort(), [['missing-response-field', 'shade'], ['type-mismatch', 'colour']]);
+});
+test('sees fields added before a nested call and fields of error answers', () => assert.deepEqual(found.filter((f) => f.file.endsWith('nested.tsx')).map((f) => f.key), []));
+test('does not confuse a stream cancel with a cancel function of the app', () => { const c = g.calls.find((x) => x.fn === 'cancel'); assert.deepEqual(c.usedBy.map((u) => u.fn), ['build']); });
