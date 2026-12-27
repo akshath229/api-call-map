@@ -64,10 +64,46 @@ error   mobile/lib/data/order_repository.dart:6
 | `who POST /orders` | Who calls this endpoint, and which fields does it take and return? |
 | `page HomeScreen` | Which calls does this screen make, in what order? |
 | `impact OrderResource total` | What breaks if this response field goes? |
+| `old-app` | Do the app versions that people still have on their phones work with today's API? |
+| `diff main` | What do my changes break? |
 | `unused` | Which params does the API ignore, which response fields does nobody read, and which endpoints does nobody call? |
 | `stats` | What was found, and what could not be read? |
 
 `check` exits with code 1 when it finds errors, so it works in CI and Git hooks. `--strict` also fails on warnings, and `--json` gives machine-readable output.
+
+## Can I change this API, or do I need a new one?
+
+A web page updates for everyone at once. A mobile app does not: people keep old versions for months. `old-app` reads the latest released versions from Git, compares them with the API as it is now, and says what each change calls for:
+
+```
+$ api-call-map old-app ../api ../mobile
+
+  1.3.0        2026-09-02  nothing found that breaks
+  1.2.0        2026-06-01  3 endpoints would break
+
+SAME ENDPOINT, NEW FIELD NAME  GET /api/checkout/summary
+  breaks    "total" was a single value and is now an object
+  fix       Keep "total" as it was and return the new form under a new name
+
+KEEP THE OLD ROUTE  POST /api/coupon
+  breaks    This endpoint is gone
+  fix       Keep the old route until this version is no longer used. It can call the new code
+
+SAME ENDPOINT, SMALL FIX  POST /api/checkout
+  breaks    "delivery_slot" is required, and the old app does not send it
+  fix       Make "delivery_slot" optional and use a default. If there is no sensible default, make a new endpoint
+```
+
+- Without a version, the latest 3 releases are checked, found by their Git tags or the version in `pubspec.yaml`. `--last=5` checks more. The tool cannot know which versions people use, so look that up in your store or analytics.
+- To check one version, name it: `old-app 1.2.0 ../api ../mobile`. It can be a Git tag, a number that a tag contains (`1.2.0` finds `production-v1.2.0-7`), a version number from `pubspec.yaml` or `package.json`, a commit, or a date such as `2026-10-31`.
+- Problems that the old version already had when it came out are left out. For this, the API is read as it was at that time. `--api-version=<ref>` names another state of the API.
+- `NEW ENDPOINT` means that so much changed that one endpoint for both versions gets hard to follow.
+- It compares fields, required fields, accepted values and the form of the answer. It cannot see a change in meaning, such as a total that now includes tax. Endpoints whose code changed while the fields look the same are listed, so that you can test them.
+- It lists new reasons for which the API turns a request away, such as a new "Choose a slot first" answer. An old app cannot hit one that depends on a new optional field, which is a good way to add a check without a new endpoint.
+- `--html` writes the result as a page, `api-old-app.html`, in plain words, with before, now and the fix for each screen. A button copies the fixes for an AI agent. `--out=<file>` changes its name. `map --old-app` puts the same page behind a button in the full map.
+- Your files, branches and Git index are not touched.
+
+`diff main` answers the same kind of question before you merge: which API changes you made, which screens use them, and which new problems they cause. Both exit with code 1 when something breaks, so they work in CI.
 
 ## What it checks
 
@@ -100,6 +136,9 @@ Works with Claude Code, Cursor, Codex, Copilot and any other agent that can run 
 | "Find unwanted API params and unused endpoints" | `api-call-map unused` |
 | "Can I rename this response field?" | `api-call-map impact OrderResource total` |
 | "Do the app and the backend match?" | `api-call-map check` |
+| "Will this change break app version 1.2.0? Do we need a new endpoint?" | `api-call-map old-app 1.2.0` |
+| "Will the API changes break older app versions?" | `api-call-map old-app` |
+| "What did my changes break?" | `api-call-map diff main` |
 
 Add `--json` for machine-readable output.
 
@@ -156,7 +195,7 @@ npm install
 npm test
 ```
 
-`src/laravel.js` and `src/openapi.js` read the API, `src/dart.js` and `src/js.js` read the apps, and `src/core.js` matches and compares them. Every fix for a wrong result should come with a sample in `test/fixture`.
+`src/laravel.js` and `src/openapi.js` read the API, `src/dart.js` and `src/js.js` read the apps, and `src/core.js` matches and compares them, and `src/compat.js` compares versions from Git. Every fix for a wrong result should come with a sample in `test/fixture`.
 
 ## License
 

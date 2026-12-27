@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (beta)
+
+- `old-app`: do the app versions that people still have work with today's API? Finds the latest released versions by itself, or checks the one you name. Says for each endpoint whether a small fix, a new field name, the old route or a new endpoint is needed. `--html` writes it as a page, and `map --old-app` adds it to the map
+- `diff <branch>`: what your changes break
+- Reads required fields when a Laravel request keeps its rules in a variable
+- A wrong method is no longer missed when the start of the URL is held in a variable
+
 ## 0.3.0 (beta)
 
 - Works with any API that has an OpenAPI 3 or Swagger 2 file, not only Laravel

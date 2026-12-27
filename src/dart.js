@@ -23,6 +23,8 @@ function sel(s) {
 const named = (args, ...names) => { for (const a of args) if (a.type === 'named_argument') { const l = kids(a)[0].text.replace(':', ''); if (names.includes(l)) return { nodes: kids(a).slice(1), host: a }; } return null; };
 const positional = (args) => args.filter((a) => a.type === 'argument');
 
+// Files given in an argument of their own, such as multipartFiles: [...], are sent as well.
+const withFiles = (s, args) => (s?.k === 'obj' && args.some((a) => a.type === 'named_argument' && /^\w*(files?|multipart|attachments?)\w*\s*:/i.test(a.text)) ? { ...s, open: true } : s);
 export class DartClient extends ClientBase {
   static detect(dir) { return fs.existsSync(path.join(dir, 'pubspec.yaml')); }
   site(n) {
@@ -185,7 +187,7 @@ export class DartClient extends ClientBase {
     }
     if (!u) { this.unresolved.push({ ...at, method: verb.toUpperCase(), why: 'URL is built at runtime', text: p[0].text.slice(0, 80) }); return null; }
     const body = named(args, 'data', 'body', 'json', 'payload'); let bg = body ? groups(body.host).slice(1)[0] : verb !== 'get' && p[1] ? groups(p[1])[0] : null;
-    return { app: this.app, method: verb.toUpperCase(), ...u, ...at, fn: ctx.fn.sig?.childForFieldName('name')?.text, info: ctx.fn, site: this.site(g[i]), send: bg ? this.payload(bg, ctx) : null, hasBody: !!bg, dioLike: /dio/i.test(recv + (type ?? '')) };
+    return { app: this.app, method: verb.toUpperCase(), ...u, ...at, fn: ctx.fn.sig?.childForFieldName('name')?.text, info: ctx.fn, site: this.site(g[i]), send: withFiles(bg ? this.payload(bg, ctx) : null, args), hasBody: !!bg, dioLike: /dio/i.test(recv + (type ?? '')) };
   }
 
   wrapper(param, raw, method, at, ctx, more = []) {

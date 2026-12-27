@@ -10,27 +10,32 @@ const HELP = `api-call-map: see which screen calls which API, and find where the
   api-call-map page <name> [dirs]           API calls of one screen, in order
   api-call-map map [dirs]                   write a visual map to api-call-map.html
   api-call-map unused [dirs]                fields the API ignores, response fields nobody reads, endpoints nobody calls
+  api-call-map old-app [version] [dirs]     do app versions that people still have work with today's API?
+  api-call-map diff <branch> [dirs]         what your changes break, compared with a branch such as main
   api-call-map stats [dirs]                 what was found and what could not be read
 
   dirs: the folders of your API and apps. Not Laravel? Name an OpenAPI or Swagger file in place of the API folder.
 
   --json    machine-readable output
   --strict  warnings also fail the check
-  For map: --app=<name> one app only, --all include unused endpoints, --out=<file>, --title=<text>
+  For old-app: without a version, the latest 3 released ones are checked (--last=5 for more). A version is a Git tag, a version from pubspec.yaml or package.json, a commit or a date. --html writes a page. --app=<folder>, --api-version=<ref>
+  For map: --old-app adds the result of old-app, --app=<name> one app only, --all include unused endpoints, --out=<file>, --title=<text>
 Settings (optional) go in api-call-map.json: {"roots": ["api","mobile"], "hosts": ["api.example.com"], "ignore": ["GET /health"]}`;
 const argv = process.argv.slice(2); const flags = new Set(argv.filter((a) => a.startsWith('--'))); const [cmd, ...rest] = argv.filter((a) => !a.startsWith('--'));
-if (!cmd || flags.has('--help') || !['check', 'who', 'impact', 'stats', 'map', 'page', 'unused'].includes(cmd)) { console.log(HELP); process.exit(cmd ? 2 : 0); }
-const take = { check: 0, stats: 0, map: 0, unused: 0, page: 1, who: 2, impact: 2 }[cmd]; if (rest.length < take) { console.log(HELP); process.exit(2); }
+if (!cmd || flags.has('--help') || !['check', 'who', 'impact', 'stats', 'map', 'page', 'unused', 'old-app', 'diff'].includes(cmd)) { console.log(HELP); process.exit(cmd ? 2 : 0); }
+const take = { check: 0, stats: 0, map: 0, unused: 0, page: 1, 'old-app': 1, diff: 1, who: 2, impact: 2 }[cmd]; if (cmd === 'old-app' && (!rest.length || fs.existsSync(rest[0]))) rest.unshift(''); /* no version named */ if (rest.length < take) { console.log(HELP); process.exit(2); }
 const q = rest.slice(0, take); const base = process.cwd(); let file = {}; try { file = JSON.parse(fs.readFileSync('api-call-map.json', 'utf8')); } catch (e) { if (e.code !== 'ENOENT') { console.error(`api-call-map.json: ${e.message}`); process.exit(2); } }
 const roots = (rest.slice(take).length ? rest.slice(take) : file.roots ?? ['.']).map((r) => path.resolve(r)); for (const r of roots) if (!fs.existsSync(r)) { console.error(`Not found: ${r}`); process.exit(2); }
+const J0 = flags.has('--json'), opt0 = (n) => argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3), rel0 = (f, l) => (f ? path.relative(base, f) + (l ? ':' + l : '') : '');
+if (cmd === 'old-app' || cmd === 'diff') { try { await import('../src/report.js').then((m) => m[cmd === 'diff' ? 'diffReport' : 'oldAppReport']({ ...file, base, roots }, q[0] || undefined, { json: J0, last: Number(opt0('last')) || 3, app: opt0('app'), apiVersion: opt0('api-version'), html: flags.has('--html'), out: opt0('out'), title: opt0('title'), rel: rel0, strict: flags.has('--strict') })); } catch (e) { if (process.env.API_CALL_MAP_DEBUG) throw e; console.error(e.message); process.exit(2); } process.exit(); }
 let g; try { g = await scan({ ...file, base, roots }); } catch (e) { if (process.env.API_CALL_MAP_DEBUG) throw e; console.error(e.message); process.exit(2); } const rel = (f, l) => (f ? path.relative(base, f) + (l ? ':' + l : '') : ''); const J = flags.has('--json');
 if (!g.routes.length && !J && cmd !== 'map' && cmd !== 'page') console.log('No API was found to compare with. Add the folder of your Laravel API, or an OpenAPI/Swagger file: api-call-map check openapi.json .\n');
 const fieldList = (s, d = 0) => { if (!s || s.k === 'any') return 'unknown'; if (s.k === 'val') return ''; if (s.k === 'list') return '[' + fieldList(s.i, d) + ']'; return Object.entries(s.f).map(([k, v]) => k + (v.req ? '*' : v.opt ? '?' : '') + (d < 2 && ['obj', 'list'].includes(v.s?.k) ? `{${fieldList(v.s, d + 1).replace(/^\[(.*)\]$/s, '[]$1')}}` : '')).join(', ') + (s.open ? ', ...' : ''); };
 const usedBy = (c) => { const u = [...new Map(c.usedBy.map((x) => [x.file + x.fn, x])).values()]; return u.length ? '\n' + u.slice(0, 8).map((x) => `      <- ${x.fn ?? '(top level)'}  ${rel(x.file, x.line)}`).join('\n') + (u.length > 8 ? `\n      ... ${u.length - 8} more` : '') : ''; };
 if (cmd === 'map') {
-  const { mapData, mapHtml } = await import('../src/map.js'); const opt = (n) => argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3); const app = opt('app'); const d = mapData(g, { app, all: flags.has('--all'), title: opt('title') });
+  const { mapData, mapHtml } = await import('../src/map.js'); const opt = (n) => argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3); const app = opt('app'); const withOld = flags.has('--old-app') || opt('old-app'); const old = withOld ? await (await import('../src/report.js')).oldAppPage({ ...file, base, roots }, opt('old-app') || undefined, { rel }).catch((e) => { console.error(`Old app versions: ${e.message}`); return null; }) : null; const d = mapData(g, { app, all: flags.has('--all'), title: opt('title') });
   if (!d.apps.length) { console.error(app ? `No app named "${app}". Found: ${g.apps.filter((a) => a.calls !== undefined).map((a) => a.name).join(', ')}` : 'No app that calls an API was found.'); process.exit(2); }
-  const out = path.resolve(opt('out') ?? 'api-call-map.html'); fs.writeFileSync(out, mapHtml(d)); console.log(`Wrote ${rel(out)}: ${d.eps.length} endpoints in ${d.apps.map((a) => a.name).join(', ')}. Open it in a browser.`);
+  const out = path.resolve(opt('out') ?? 'api-call-map.html'); if (old) d.old = old; fs.writeFileSync(out, mapHtml(d)); console.log(`Wrote ${rel(out)}: ${d.eps.length} endpoints in ${d.apps.map((a) => a.name).join(', ')}. Open it in a browser.`);
 } else if (cmd === 'unused') {
   const { unused } = await import('../src/unused.js'); const u = unused(g, g.envelope); const at = (x) => ({ ...x, file: rel(x.file) });
   if (J) console.log(JSON.stringify({ ignored: u.ignored.map(at), unread: u.unread.map(at), uncalled: u.uncalled.map(at) }, null, 1));

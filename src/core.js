@@ -66,7 +66,7 @@ function pages(c, call) {
   }
   return [...out.values()];
 }
-function findApps(dir, d = 0, out = []) {
+export function findApps(dir, d = 0, out = []) {
   let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
   const names = new Set(ents.map((e) => e.name)); const app = names.has('pubspec.yaml') || names.has('package.json') || names.has('composer.json');
   if (app) out.push(dir);
@@ -90,7 +90,7 @@ function match(c, routes) {
   // Laravel accepts a POST that names another method, which file uploads rely on.
   const sp = c.spoof ?? c.send?.f?._method?.lit?.toUpperCase(); if (c.method === 'POST' && sp) c.method = sp; else if (c.method === 'POST' && c.send?.f?._method) c.method = '?';
   let best = -1, hits = [], other = new Set();
-  for (const r of routes) { const s = Math.max(score(c.segs, (r.segs ??= segs(r.path))), r.alt ? score(c.segs, r.alt) : -1); if (s < 0) continue; const ok = c.method === '?' || r.method === c.method; if (!ok) { if (!c.segs.some((x, i) => /^[a-z_-]+$/i.test(x) && c.segs.length === r.segs.length && isParam(r.segs[i]))) other.add(r.method); continue; } if (s > best) { best = s; hits = [r]; } else if (s === best) hits.push(r); }
+  for (const r of routes) { const s = Math.max(score(c.segs, (r.segs ??= segs(r.path))), r.alt ? score(c.segs, r.alt) : -1); if (s < 0) continue; const ok = c.method === '?' || r.method === c.method; if (!ok) { if (!c.segs.some((x, i) => /^[a-z_-]+$/i.test(x) && isParam(r.segs[i + r.segs.length - c.segs.length] ?? ''))) other.add(r.method); continue; } if (s > best) { best = s; hits = [r]; } else if (s === best) hits.push(r); }
   if (hits.length) {
     const h = hits[0]; const same = hits.every((x) => x.path === h.path || x.handler === h.handler); const guess = c.segs.some((x, i) => x === '{}') && !same;
     if (guess) { c.status = 'ambiguous'; c.may = hits; c.options = hits.slice(0, 5).map((x) => `${x.method} ${x.path}`); return; }
@@ -99,7 +99,7 @@ function match(c, routes) {
   }
   if (c.host) { c.status = 'external'; return; }
   // The start of this URL was held in a variable. When it is the end of longer routes, that variable holds the rest and not only a host.
-  if (c.cut) { const n = c.segs.length; const ends = routes.filter((r) => r.segs.length > n + 1 && c.segs.every((s, i) => { const x = r.segs[r.segs.length - n + i]; return isParam(x) ? s.includes('{}') : x === s; })); if (ends.length) { c.status = 'ambiguous'; c.may = ends; c.options = ends.slice(0, 5).map((x) => `${x.method} ${x.path}`); return; } }
+  if (c.cut && !other.size) { const n = c.segs.length; const ends = routes.filter((r) => r.segs.length > n + 1 && (drop(r.segs) ?? r.segs).length > n && (r.alt ?? r.segs).length > n && c.segs.every((s, i) => { const x = r.segs[r.segs.length - n + i]; return isParam(x) ? s.includes('{}') : x === s; })); if (ends.length) { c.status = 'ambiguous'; c.may = ends; c.options = ends.slice(0, 5).map((x) => `${x.method} ${x.path}`); return; } }
   if (PACKAGE.test(c.url)) { c.status = 'package'; return; }
   c.status = other.size ? 'wrong-method' : 'no-route'; c.other = [...other];
 }
@@ -147,7 +147,7 @@ export function check(g) {
     const q = r.request; let s = c.send; if (s?.k === 'obj') { const f = {}; for (const k in s.f) f[k.replace(/\[.*\]$/, '')] = s.f[k]; s = { ...s, f: Object.assign(Object.create(null), f) }; } // images[] arrives as images
     if (q && s && s.k === 'obj') {
       const known = Object.keys(q.f); const unknown = q.open ? [] : Object.keys(s.f).filter((k) => !q.f[k] && !s.f[k].auto && !q.shared?.has(k) && !['_method', '_token'].includes(k) && !(k.endsWith('_confirmation') && q.f[k.replace(/_confirmation$/, '')]));
-      if (!s.open && !q.prepared) for (const k of known) if (q.f[k].req && !s.f[k] && !c.query?.names.has(k) && !(c.query?.open && q.f[k].query)) { const hint = near(k, unknown); if (hint) unknown.splice(unknown.indexOf(hint), 1); add({ ...at, rule: 'missing-required', level: 'error', key: k, msg: `API requires "${k}", but it is not sent${hint ? ` (it sends "${hint}")` : ''}`, ref: `${q.src}`, refFile: q.srcFile, refLine: q.srcLine }); }
+      if (!s.open && q.prepared !== true) for (const k of known) if (q.f[k].req && !new RegExp(`['"]${k}['"]|->${k}\\b`).test(q.prepared ?? '') && !s.f[k] && !c.query?.names.has(k) && !(c.query?.open && q.f[k].query)) { const hint = near(k, unknown); if (hint) unknown.splice(unknown.indexOf(hint), 1); add({ ...at, rule: 'missing-required', level: 'error', key: k, msg: `API requires "${k}", but it is not sent${hint ? ` (it sends "${hint}")` : ''}`, ref: `${q.src}`, refFile: q.srcFile, refLine: q.srcLine }); }
       if (!s.typed) for (const k of unknown) { const hint = near(k, known.filter((x) => !s.f[x])); add({ ...at, line: s.f[k].line && !s.src ? s.f[k].line : at.line, rule: 'unknown-sent', level: 'warning', key: k, msg: `Sends "${k}", which the API ${r.spec ? 'file does not list' : 'does not read'}${hint ? ` (did you mean "${hint}"?)` : ''}`, ref: q.src, refFile: q.srcFile, refLine: q.srcLine }); }
     }
     // read fields

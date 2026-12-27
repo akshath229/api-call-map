@@ -84,7 +84,7 @@ export class OpenApi {
     if (types[0] === 'array' || s.items) return { k: 'list', i: s.items ? this.shape(s.items, at, side, d + 1) : ANY };
     if (s.properties) {
       const o = obj({}, s.additionalProperties === true || typeof s.additionalProperties === 'object' || !!s.patternProperties); const must = s.required && Array.isArray(s.required) ? new Set(s.required) : null;
-      for (const k in s.properties) { const p = s.properties[k]; if (side === 'in' ? p?.readOnly : p?.writeOnly) { if (side === 'in') o.f[k] = { s: ANY, req: false, soft: true }; continue; } o.f[k] = { s: this.shape(p, at, side, d + 1), req: side === 'in' && !!must?.has(k) && p?.default === undefined, opt: side === 'out' && !!must && !must.has(k) }; }
+      for (const k in s.properties) { const p = s.properties[k]; if (side === 'in' ? p?.readOnly : p?.writeOnly) { if (side === 'in') o.f[k] = { s: ANY, req: false, soft: true }; continue; } o.f[k] = { s: this.shape(p, at, side, d + 1), ...(side === 'in' && { rule: ruleOf(p) }), req: side === 'in' && !!must?.has(k) && p?.default === undefined, opt: side === 'out' && !!must && !must.has(k) }; }
       return o;
     }
     if (!types.length && !s.enum && !s.format) return ANY;
@@ -96,7 +96,7 @@ export class OpenApi {
     const o = obj(); const ps = new Map(); for (const x of [...(item.parameters ?? []), ...(op.parameters ?? [])]) { const p = this.deref(x, at); if (p.v) ps.set(p.v.in + p.v.name, p); else o.open = true; }
     const body = (s, a) => { const b = this.shape(s, a, 'in'); if (b.k !== 'obj' || b.busy) o.open = true; else { for (const k in b.f) o.f[k] = b.f[k]; o.open ||= b.open; } };
     for (const { v: p, at: a } of ps.values()) {
-      if (p.in === 'query' || p.in === 'formData') { const k = p.name.replace(/\[.*\]$/, ''); const s = p.schema ? this.shape(p.schema, a, 'in') : VAL; o.f[k] = { s, req: !!p.required && (p.schema ?? p).default === undefined, query: p.in === 'query' }; if (p.in === 'query' && s.k === 'obj' && p.style !== 'deepObject') { delete o.f[k]; Object.assign(o.f, s.f); o.open ||= s.open; } }
+      if (p.in === 'query' || p.in === 'formData') { const k = p.name.replace(/\[.*\]$/, ''); const s = p.schema ? this.shape(p.schema, a, 'in') : VAL; o.f[k] = { s, rule: ruleOf(p.schema ?? p), req: !!p.required && (p.schema ?? p).default === undefined, query: p.in === 'query' }; if (p.in === 'query' && s.k === 'obj' && p.style !== 'deepObject') { delete o.f[k]; Object.assign(o.f, s.f); o.open ||= s.open; } }
       else if (p.in === 'body') body(p.schema, a);
     }
     if (op.requestBody) { const b = this.deref(op.requestBody, at); const c = b.v && content(b.v.content); if (c?.schema) body(c.schema, b.at); else o.open = true; }
@@ -116,6 +116,8 @@ export class OpenApi {
   }
   named(s, at, d = 0) { if (!s || d > 3) return undefined; if (s.$ref) return this.lookup(s.$ref, at)?.name; return this.named(s.items ?? (s.allOf?.length === 1 ? s.allOf[0] : null), at, d + 1); }
 }
+// The limits on a value, as text that can be compared.
+const ruleOf = (p) => (!p || p.$ref ? undefined : ['type', 'format', 'enum', 'pattern', 'minimum', 'maximum', 'minLength', 'maxLength', 'nullable'].filter((k) => p[k] !== undefined).map((k) => (k === 'type' ? `${p[k]}` : `${k}:${p[k]}`)).join('|'));
 function content(c, jsonOnly) { if (!c) return null; const ks = Object.keys(c); const k = ks.find((x) => /^application\/([\w.-]+\+)?json/i.test(x)) ?? ks.find((x) => x === '*/*') ?? (jsonOnly ? null : ks.find((x) => /form/i.test(x))); return k ? c[k] : null; }
 // One of several shapes: a field counts as known when any of them has it, and as required when all of them need it.
 function either(a, b) {

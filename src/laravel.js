@@ -172,10 +172,26 @@ export class Laravel {
     const r = { method, path: full, ...at, handler: closure ? 'closure' : cname ? `${cname.split('\\').pop()}@${mname}` : '?', request: null, response: ANY };
     let fn = closure ? { node: closure, cls: { file: ctx.file } } : null;
     if (cname) { const c = this.cls(cname, ctx.file); fn = this.method(c, mname) ?? (mname === 'patch' ? null : null); if (fn) { r.handlerFile = fn.cls.file; r.handlerLine = line(kids(fn.node).find((x) => x.type === 'name') ?? fn.node); } else if (c && !this.external(c)) r.missingHandler = true; }
-    if (fn) { try { r.request = this.request(fn); r.response = this.response(fn, r); } catch (e) { if (process.env.API_CALL_MAP_DEBUG) throw e; } }
+    if (fn) { r.refuses = this.refusals(fn); r.code = fn.node.text.replace(/\/\*[\s\S]*?\*\/|(^|\s)\/\/.*$/gm, '').replace(/\s+/g, ''); try { r.request = this.request(fn); r.response = this.response(fn, r); } catch (e) { if (process.env.API_CALL_MAP_DEBUG) throw e; } }
     this.routes.push(r);
   }
 
+  // Reasons for which a handler turns a request away, also in the methods that it calls: { "message": code }.
+  refusals(fn, d = 0, out = dict(), seen = new Set()) {
+    const c0 = fn.cls; const inner = (n) => (n?.type === 'function_call_expression' && kids(n)[0].text === 'json_encode' ? text(arrEntries(argsOf(n)[0]).find((e) => /^(message|msg|error|errors|reason)$/.test(e.key ?? ''))?.val) : null); const text = (n) => inner(n) ?? raw(n); const raw = (n) => (n?.type === 'function_call_expression' && kids(n)[0].text === 'json_encode' ? null : rawText(n)); const rawText = (n) => (n ? str(n) ?? (/^(string|encapsed_string|binary_expression|function_call_expression)$/.test(n.type) ? n.text.replace(/^["']|["']$/g, '') : null) : null)?.replace(/\s+/g, ' ').slice(0, 140) ?? null; const put = (m, code) => { if (m && !/^5\d\d/.test(code ?? '')) out[m] = code ?? ''; }; const code = (a) => a?.text.match(/\b[45]\d\d\b/)?.[0] ?? (/HTTP_(BAD|UNAUTH|FORB|NOT_F|UNPROC|CONFL|GONE|TOO)/.test(a?.text ?? '') ? a.text.split('::').pop() : null);
+    for (const n of find(fn.node, ['member_call_expression', 'scoped_call_expression', 'function_call_expression', 'object_creation_expression'])) {
+      const args = argsOf(n), nm = n.type === 'object_creation_expression' ? '' : n.type === 'function_call_expression' ? kids(n)[0].text : kids(n)[1]?.text;
+      if (nm === 'json') { const es = arrEntries(args[0]); const no = es.some((e) => /^(success|status|ok)$/.test(e.key ?? '') && /^(false|0|['"](error|fail\w*)['"])$/i.test(e.val.text)); const k = code(args[1]); if ((k || no) && !/^5/.test(k ?? '')) put(text(es.find((e) => /^(message|msg|error|errors|reason)$/.test(e.key ?? ''))?.val), k); continue; }
+      if (/^abort(_if|_unless)?$/.test(nm)) { const i = nm === 'abort' ? 0 : 1; if (/^4/.test(args[i]?.text ?? '')) put(text(args[i + 1]) ?? args[i].text, args[i].text); continue; }
+      if (nm === 'withMessages') { for (const e of arrEntries(args[0])) put(`${e.key}: ${text(e.val) ?? text(arrEntries(e.val)[0]?.val) ?? ''}`, '422'); continue; }
+      if (n.type === 'object_creation_expression') { if (n.parent?.type.startsWith('throw') && args[0]) put(text(args[0]), code(args[1])); continue; }
+      if (/^(Log|logger\(\)|\\?Illuminate\\Support\\Facades\\Log)$/.test(n.type === 'function_call_expression' ? '' : kids(n)[0].text) || /^(report|info|logger)$/.test(nm ?? '')) continue; // written down, not answered
+      if (/^(error|fail|failure|sendError|errorResponse|respondWithError|badRequest|unprocessable|forbidden|notFound)$/i.test(nm ?? '')) { const m = args.map(text).find(Boolean); if (m && !/^\d+$/.test(m)) { put(m, args.map(code).find(Boolean)); continue; } }
+      if (d >= 2 || !c0?.node || n.type === 'function_call_expression') continue; const o = kids(n)[0].text; const pt = o.match(/^\$this->(\w+)$/)?.[1];
+      const c = o === '$this' || /^(self|static)$/.test(o) ? c0 : n.type === 'scoped_call_expression' ? this.cls(o, c0.file) : pt ? this.cls(this.propType(c0, pt)?.replace(/^\?/, ''), c0.file) : null; const m = c && this.method(c, nm); if (!m || seen.has(m.node.id + m.cls.file)) continue; seen.add(m.node.id + m.cls.file); this.refusals(m, d + 1, out, seen);
+    }
+    return out;
+  }
   // ---- request -------------------------------------------------------
   request(fn) {
     const params = find(fn.node, ['simple_parameter', 'property_promotion_parameter'], [], ['compound_statement']);
@@ -187,7 +203,8 @@ export class Laravel {
         const rules = this.method(c, 'rules');
         const out = rules ? this.rules(rules) : obj({}, true);
         out.src = c.name; out.srcFile = c.file; out.srcLine = rules ? line(rules.node) : 1;
-        if (this.method(c, 'prepareForValidation') || this.method(c, 'validationData')) out.prepared = true;
+        const pre = ['prepareForValidation', 'validationData'].map((k) => this.method(c, k)?.node.text ?? '').join(''); // it may fill in fields: those named in it, or any field when the whole input goes through other code
+        if (pre) out.prepared = /\$this->(?!merge|replace|all|input|only|except|request)\w+\(\s*(\$\w+\s*[,)]|\$this->(all|input)\()|parent::|=>\s*\$|\[\s*\$|\.\.\./.test(pre) ? true : pre;
         for (const m of c.node.text.matchAll(/\$this->(?:(?:input|string|boolean|integer|get|date|file|has|filled|array|float|enum)\(\s*['"]([\w.]+)['"]|(\w+)(?!\w*\())/g)) this.touch(out, m[1] ?? m[2]);
         this.touches(fn, v, out);
         return out;
@@ -211,13 +228,15 @@ export class Laravel {
     if (new RegExp(q + '->(all|toArray|except|collect)\\(\\)').test(t)) s.open = true;
     for (const m of t.matchAll(new RegExp(q + "->(?:\\w+\\(\\s*['\"]([\\w.]+)['\"]|(\\w+)(?!\\w*\\())", 'g'))) this.touch(s, m[1] ?? m[2]);
   }
+  // True when a variable gets its value once, not inside an if, and is not rewritten as a whole.
+  plainVar(m, v) { const as = find(m.node, 'assignment_expression').filter((a) => kids(a)[0].text === v); const body = kids(m.node).find((k) => k.type === 'compound_statement'); return as.length === 1 && as[0].parent?.type === 'expression_statement' && as[0].parent.parent?.id === body?.id && !new RegExp(`unset\\(\\s*\\${v}|\\${v}\\[\\s*[^'"\\]\\s]`).test(m.node.text); }
   rules(m) {
     const rets = find(m.node, 'return_statement', [], ['anonymous_function_creation_expression', 'arrow_function']); const v = kids(rets[0] ?? { namedChildren: [] })[0];
     if (rets.length !== 1 || !v) return obj({}, true);
     if (v.type === 'array_creation_expression') return this.rulesArr(v);
     const out = obj({}, true);
     for (const a of find(v, 'array_creation_expression', v.type === 'array_creation_expression' ? [v] : [])) if (arrEntries(a).some((e) => e.key)) { Object.assign(out.f, this.rulesArr(a).f); break; }
-    if (v.type === 'variable_name') for (const a of find(m.node, 'assignment_expression')) { const [l, r] = kids(a); if (l.text === v.text && r.type === 'array_creation_expression') { const s = this.rulesArr(r); for (const k in s.f) { s.f[k].req = false; } Object.assign(out.f, s.f); } }
+    const fixed = v.type === 'variable_name' && this.plainVar(m, v.text); if (v.type === 'variable_name') for (const a of find(m.node, 'assignment_expression')) { const [l, r] = kids(a); if (l.text === v.text && r.type === 'array_creation_expression') { const s = this.rulesArr(r); for (const k in s.f) if (!fixed || new RegExp(`\\${v.text}\\[\\s*['"]${k}['"]`).test(m.node.text)) s.f[k].req = false; Object.assign(out.f, s.f); } }
     return out;
   }
   rulesArr(arr) {
@@ -234,7 +253,7 @@ export class Laravel {
         const lastp = i === ps.length - 1;
         if (p === '*') return;
         const slot = (cur.f[p] ??= { s: lastp ? (isArr ? ANY : VAL) : obj(), req: false });
-        if (lastp) slot.req = req;
+        if (lastp) { slot.req = req; slot.rule = toks.filter((t) => !/^(required|present|sometimes|bail|filled)$/.test(t) && !/^Rule::(required|sometimes)\(/.test(t)).map((t) => t.replace(/\s+/g, ' ')).sort().join('|'); }
         else { if (slot.s.k !== 'obj' && slot.s.k !== 'list') slot.s = obj(); if (ps[i + 1] === '*' && slot.s.k !== 'list') slot.s = { k: 'list', i: ps.length > i + 2 ? obj() : VAL }; cur = slot.s.k === 'list' ? (slot.s.i.k === 'obj' ? slot.s.i : obj()) : slot.s; }
       });
     }
