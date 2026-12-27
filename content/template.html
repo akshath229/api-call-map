@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta property="og:type" content="website"><meta property="og:site_name" content="TrueUpscale">
+<meta property="og:title" content="{{title}}"><meta property="og:description" content="{{description}}">
+{{abs}}
+{{google}}
+<meta name="theme-color" content="#ffc800">
+<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="preload" as="image" href="/samples/{{img}}-after.webp" imagesrcset="/samples/{{img}}-after-800.webp 800w, /samples/{{img}}-after.webp {{w}}w" imagesizes="(max-width: 860px) 100vw, 70vw" fetchpriority="high">
+<link rel="stylesheet" href="/src/style.css">
+<script type="application/ld+json">{{json}}</script>
+</head>
+<body data-preset="{{preset}}" data-task="{{task}}"{{convert}}>
+<a class="skip" href="#tool">Skip to the upscaler</a>
+<header class="top">
+  <a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28">TrueUpscale</a>
+  <nav aria-label="Main">{{top}}</nav>
+</header>
+<main>
+<div class="tool" id="tool">
+  <section class="panel" aria-label="Upscaler">
+    <div id="intro">
+      <h1>{{h1}}</h1>
+      <p class="lede">{{lede}}</p>
+      <button type="button" class="main" id="choose">Choose photos</button>
+      <p class="hint" id="intro-hint">Or drop them here, or paste one. Pick several to do them all together.</p>
+      <p class="error" id="intro-error" role="alert" hidden></p>
+      <p class="terms">No account, watermark or daily limit. <button type="button" class="link offline-open">Use it offline</button></p>
+    </div>
+    <form id="controls" hidden>
+      <div class="file">
+        <p id="file-name"></p>
+        <span><button type="button" class="link" id="change">Change photo</button><button type="button" class="link" id="close" hidden>Clear all</button></span>
+      </div>
+      <fieldset id="tasks">
+        <legend class="sr">What to do</legend>
+        <label><input type="radio" name="task" value="up"><span>Upscale</span></label><label><input type="radio" name="task" value="cut"><span>Remove background</span></label><label><input type="radio" name="task" value="edit"><span>Resize</span></label>
+      </fieldset>
+      <p id="edit-info" hidden>Resize, crop, compress or change the file type. No AI is used, so nothing in the picture is redrawn.</p>
+      <p id="cut-info">Finds the main subject and cuts it out, including hair and soft edges. <i id="cut-note">45&nbsp;MB to download, once.</i> <span id="cut-phone" hidden>It needs a lot of memory, so a computer works better than a phone.</span></p>
+      <label class="check" id="also-row" hidden><input type="checkbox" id="also"> Upscale them as well</label>
+      <label class="check" id="keep-row" hidden><input type="checkbox" id="keep-cut" checked> Keep the background removed</label>
+      <fieldset id="quality">
+        <legend>Quality</legend>
+        <p class="suggest" id="suggest-note" hidden></p>
+        <label class="option"><input type="radio" name="model" value="fast"><span><b>Fast</b><small>Most photos, and anything grainy. Quickest.</small></span></label>
+        <label class="option"><input type="radio" name="model" value="max"><span><b>Max</b><small>Finer hair, fabric and leaves in small, clean photos. Much slower. <i id="max-note">33&nbsp;MB to download, once.</i></small></span></label>
+        <label class="option"><input type="radio" name="model" value="art"><span><b>Art</b><small>Anime, drawings and logos. Keeps lines crisp. <i id="art-note">9&nbsp;MB to download, once.</i></small></span></label>
+        <button type="button" class="second wide-button" id="compare-open">Compare them on this photo</button>
+      </fieldset>
+      <fieldset id="size">
+        <legend>Size</legend>
+        <div class="sizes">
+          <label><input type="radio" name="scale" value="1"><span><b>Same</b><small></small></span></label>
+          <label><input type="radio" name="scale" value="2"><span><b>2×</b><small></small></span></label>
+          <label><input type="radio" name="scale" value="4" checked><span><b>4×</b><small></small></span></label>
+        </div>
+        <p class="hint" id="print"></p>
+        <p class="hint" id="size-note" hidden></p>
+      </fieldset>
+      <div class="range" id="grain-row">
+        <label for="grain">Grain removal</label><output id="grain-out" for="grain">100%</output>
+        <input type="range" id="grain" min="0" max="100" step="10" value="100">
+      </div>
+      <div id="batch-slot">
+        <div id="options">
+          <fieldset id="back-row" hidden>
+            <legend>Background</legend>
+            <div class="backs">
+              <label><input type="radio" name="back" value="none" checked><span class="checks"></span>Transparent</label>
+              <label><input type="radio" name="back" value="white"><span></span>White</label>
+              <label><input type="radio" name="back" value="color"><span class="pick"><input type="color" id="color" value="#ffc800" aria-label="Background colour"></span>Colour</label>
+            </div>
+          </fieldset>
+          <div class="range" id="shadow-row" hidden>
+            <label for="shadow">Soft shadow</label><output id="shadow-out" for="shadow">0%</output>
+            <input type="range" id="shadow" min="0" max="100" step="5" value="0">
+          </div>
+          <fieldset id="shape-row">
+            <legend>Shape</legend>
+            <div class="sizes four">
+              <label><input type="radio" name="ratio" value="0" checked><span><b>Original</b></span></label>
+              <label><input type="radio" name="ratio" value="1"><span><b>1:1</b></span></label>
+              <label><input type="radio" name="ratio" value="0.8"><span><b>4:5</b></span></label>
+              <label><input type="radio" name="ratio" value="1.7777777778"><span><b>16:9</b></span></label>
+            </div>
+            <p class="hint" id="shape-hint" hidden></p>
+          </fieldset>
+          <fieldset id="dims-row">
+            <legend>Size in pixels</legend>
+            <div class="dims"><input type="number" id="wide" min="1" inputmode="numeric" aria-label="Width in pixels"><span aria-hidden="true">×</span><input type="number" id="tall" min="1" inputmode="numeric" aria-label="Height in pixels"></div>
+            <button type="button" class="link" id="full-size" hidden></button>
+          </fieldset>
+          <fieldset class="pair" id="side-row" hidden>
+            <label for="side">Longest side, in pixels</label>
+            <input type="number" id="side" min="1" inputmode="numeric" placeholder="Full size">
+          </fieldset>
+          <fieldset class="pair" id="format-row">
+            <label for="format">File type</label>
+            <select id="format"><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option><option value="image/webp">WebP</option></select>
+          </fieldset>
+          <div class="range" id="quality-row">
+            <label for="quality-of">File quality</label><output id="quality-out" for="quality-of">92%</output>
+            <input type="range" id="quality-of" min="30" max="100" step="1" value="92">
+          </div>
+          <fieldset class="pair" id="most-row">
+            <label for="most">Keep under, in KB</label>
+            <input type="number" id="most" min="1" inputmode="numeric" placeholder="No limit">
+          </fieldset>
+          <label class="check" id="keep-row-exif"><input type="checkbox" id="keep-exif"><span>Keep camera details<small>Date, camera and location. Left out unless you tick this.</small></span></label>
+        </div>
+      </div>
+      <label class="check" id="colour-row" hidden><input type="checkbox" id="by-colour"> Remove the plain colour everywhere, also inside shapes</label>
+      <div id="fix-row" hidden>
+        <p class="legend" id="fix-label">Fix by hand</p>
+        <div class="fix" role="group" aria-labelledby="fix-label">
+          <button type="button" id="erase" aria-pressed="false">Erase</button><button type="button" id="restore" aria-pressed="false">Restore</button><button type="button" id="undo" disabled>Undo</button>
+        </div>
+        <div class="range" id="brush-row" hidden>
+          <label for="brush-size">Brush size</label>
+          <input type="range" id="brush-size" min="6" max="140" value="36">
+          <p class="hint">Paint on the picture. Use 100% zoom for small details.</p>
+        </div>
+      </div>
+      <div class="range" id="texture-row" hidden>
+        <label for="blend">Original texture</label><output id="blend-out" for="blend">0%</output>
+        <input type="range" id="blend" min="0" max="50" step="5" value="0" aria-describedby="blend-hint">
+        <p class="hint" id="blend-hint">Raise this if the result looks too smooth.</p>
+      </div>
+      <p class="error" id="error" role="alert" hidden></p>
+      <p class="hint" id="device"></p>
+      <button type="button" class="link offline-open left">Saved software and offline use</button>
+      <div class="act">
+        <div class="progress" id="progress" hidden>
+          <progress id="bar" max="1" value="0" aria-label="Progress"></progress>
+          <p id="status"></p>
+          <button type="button" class="second" id="cancel">Cancel</button>
+        </div>
+        <button type="submit" class="main" id="go">Upscale photo</button>
+        <div id="save" hidden>
+          <button type="button" class="main" id="export-open">Export</button>
+          <button type="button" class="second" id="next-up" hidden>Upscale the cutout</button>
+        </div>
+      </div>
+      <dialog id="studio" aria-labelledby="studio-title">
+        <div class="compare-head"><h2 id="studio-title">Export</h2><button type="button" class="second" id="studio-close">Close</button></div>
+        <div class="studio-body">
+          <div class="studio-left">
+            <div id="studio-view" tabindex="0" role="group" aria-label="Preview. With a shape chosen, use the arrow keys to move the picture."><canvas id="studio-preview"></canvas></div>
+            <p id="studio-info" aria-live="polite"></p>
+          </div>
+          <div id="studio-side">
+            <div id="saver">
+              <div id="name-row">
+                <label for="name">File name</label>
+                <div class="name"><input type="text" id="name" maxlength="120" autocomplete="off" spellcheck="false" enterkeyhint="done"><span id="ext">.jpg</span></div>
+              </div>
+              <button type="button" class="main" id="download">Download</button>
+              <p class="error" id="studio-error" role="alert" hidden>The file could not be created. Try a smaller size.</p>
+            </div>
+          </div>
+        </div>
+      </dialog>
+    </form>
+    <p class="sr" id="live" aria-live="polite"></p>
+  </section>
+  <section class="stage" aria-label="Photo">
+    <ol id="batch" aria-label="Photos"></ol>
+    <div class="modes" id="modes" role="group" aria-label="Show">
+      <button type="button" data-mode="both" aria-pressed="true">Compare</button><button type="button" data-mode="before" aria-pressed="false">Original</button><button type="button" data-mode="after" aria-pressed="false">Result</button>
+    </div>
+    <div class="view" id="view">
+      <div class="photo" id="photo" data-w="{{w}}" data-h="{{h}}">
+        <img class="sample" src="/samples/{{img}}-before.webp" width="{{w}}" height="{{h}}" alt="Before: {{alt}}">
+        <canvas id="before"></canvas>
+        <div class="after{{checks}}" id="after">
+          <img class="sample" src="/samples/{{img}}-after.webp" srcset="/samples/{{img}}-after-800.webp 800w, /samples/{{img}}-after.webp {{w}}w" sizes="(max-width: 860px) 100vw, 70vw" width="{{w}}" height="{{h}}" fetchpriority="high" alt="{{done}}: {{alt}}">
+          <div id="subject"><canvas id="result"></canvas><canvas id="texture"></canvas></div>
+        </div>
+      </div>
+      <div class="split" id="split" role="slider" tabindex="0" aria-label="Compare original and upscaled" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><span></span></div>
+      <div class="ring" id="ring" hidden></div>
+    </div>
+    <div class="caption">
+      <p id="cap-before">{{before}}</p>
+      <div class="zoom" id="zoom" role="group" aria-label="Zoom">
+        <button type="button" data-zoom="out" aria-label="Zoom out">−</button><button type="button" data-zoom="fit" aria-pressed="true">Fit</button><button type="button" data-zoom="full" aria-pressed="false">100%</button><button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+      </div>
+      <p id="cap-after">{{after}}</p>
+    </div>
+  </section>
+</div>
+<input type="file" id="file" accept="image/*" multiple hidden>
+{{body}}
+<section class="text faq" id="questions">
+  <h2>Questions</h2>
+    {{faq}}
+</section>
+</main>
+<footer>
+  <div>
+    <a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28" loading="lazy">TrueUpscale</a>
+    <nav aria-label="Footer">{{nav}}</nav>
+    <p>Upscaling uses <a href="https://github.com/xinntao/Real-ESRGAN" rel="noopener">Real-ESRGAN</a> by Xintao Wang and others, run by <a href="https://onnxruntime.ai" rel="noopener">ONNX Runtime</a>. Cat photo by Stéfan van der Walt (CC0). Coffee photo by Rachel Michetti (CC0). Pavilion photo by <a href="https://www.flickr.com/photos/danielbuechele/6061409035/" rel="noopener">danielbuechele</a> (<a href="https://creativecommons.org/licenses/by/2.0/" rel="noopener">CC BY 2.0</a>), upscaled and resized. Background removal uses <a href="https://github.com/ZhengPeng7/BiRefNet" rel="noopener">BiRefNet</a> by Peng Zheng and others. HEIC photos are opened with <a href="https://github.com/strukturag/libheif" rel="noopener">libheif</a>. <a href="/licenses.txt">Software licences</a></p>
+  </div>
+</footer>
+<dialog id="compare" aria-labelledby="compare-title">
+  <div class="compare-head"><h2 id="compare-title">Compare Fast, Max and Art</h2><button type="button" class="second" id="compare-close">Close</button></div>
+  <div class="compare-body">
+    <div>
+      <p>Move the square to an area with detail, such as a face, hair or lettering.</p>
+      <div class="picker" tabindex="0" role="group" aria-label="Area to compare. Use the arrow keys to move it."><canvas id="compare-map"></canvas><span id="compare-frame"></span></div>
+      <button type="button" class="main" id="compare-go">Compare this area</button>
+      <p class="hint">The first time, this downloads up to 45&nbsp;MB.</p>
+    </div>
+    <div class="results">
+      <div data-out="original"><b>Original</b><div><canvas></canvas><p></p></div></div>
+      <div data-out="fast"><b>Fast</b><div><canvas></canvas><p></p></div><button type="button" class="second" data-use="fast">Use Fast</button></div>
+      <div data-out="max"><b>Max</b><div><canvas></canvas><p></p></div><button type="button" class="second" data-use="max">Use Max</button></div>
+      <div data-out="art"><b>Art</b><div><canvas></canvas><p></p></div><button type="button" class="second" data-use="art">Use Art</button></div>
+    </div>
+  </div>
+</dialog>
+<dialog id="offline" aria-labelledby="offline-title">
+  <div class="compare-head"><h2 id="offline-title">Offline use</h2><button type="button" class="second" id="offline-close">Close</button></div>
+  <div class="offline-body">
+    <p id="offline-total"></p>
+    <ul id="offline-list"></ul>
+    <button type="button" class="main" id="install" hidden>Install as an app</button>
+    <p class="hint" id="install-hint">To keep it like an app, use “Install” or “Add to Home Screen” in your browser’s menu.</p>
+  </div>
+</dialog>
+<div class="drop" id="drop" hidden><p>Drop your photos to open them</p></div>
+<script type="module" src="/src/main.ts"></script>
+{{beacon}}
+</body>
+</html>

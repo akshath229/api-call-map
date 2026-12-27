@@ -1,69 +1,23 @@
 {
-  "name": "api-call-map",
-  "version": "0.4.0",
-  "description": "Visual map of API calls: which page or screen calls which endpoint, in what order and with which params. Finds missing, misnamed and unused API fields in Flutter, React, Next.js and Vue apps, with a Laravel API or any API that has an OpenAPI (Swagger) file.",
+  "name": "trueupscale",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
   "scripts": {
-    "test": "node --test test/api-call-map.test.js"
+    "prepare-files": "node scripts/prepare-runtime.mjs && node scripts/build-pages.mjs",
+    "dev": "npm run prepare-files && vite",
+    "build": "npm run prepare-files && tsc --noEmit && vite build",
+    "preview": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
-    "tree-sitter-wasms": "^0.1.13",
-    "web-tree-sitter": "^0.25.10",
-    "yaml": "^2.9.1"
+    "@fontsource-variable/archivo": "^6.0.0",
+    "onnxruntime-web": "^1.31.1"
   },
-  "type": "module",
-  "bin": {
-    "api-call-map": "bin/api-call-map.js"
-  },
-  "files": [
-    "bin",
-    "src",
-    "skill",
-    "README.md",
-    "AGENTS.md"
-  ],
-  "engines": {
-    "node": ">=20"
-  },
-  "keywords": [
-    "api-map",
-    "api-call-map",
-    "api-visualization",
-    "api-calls",
-    "unused-api",
-    "unused-params",
-    "mobile",
-    "breaking-changes",
-    "backward-compatibility",
-    "api-contract",
-    "api-mismatch",
-    "endpoint",
-    "laravel",
-    "spring-boot",
-    "nestjs",
-    "fastapi",
-    "swagger",
-    "openapi",
-    "flutter",
-    "dart",
-    "nextjs",
-    "react",
-    "vue",
-    "static-analysis",
-    "cli",
-    "ai-agent",
-    "agent-skills",
-    "claude-code",
-    "cursor",
-    "codex"
-  ],
-  "license": "MIT",
-  "author": "Aksath",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/akshath229/api-call-map.git"
-  },
-  "homepage": "https://github.com/akshath229/api-call-map#readme",
-  "bugs": {
-    "url": "https://github.com/akshath229/api-call-map/issues"
+  "devDependencies": {
+    "libheif-js": "^1.23.7",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0"
   }
 }
